@@ -1,15 +1,14 @@
 # Shiori di laptop server, terpisah total dari Arise.
 # Container "ts" adalah mesin Tailscale milik Shiori sendiri (nama "shiori"), jadi alamatnya:
 #   https://shiori.pleco-tiyanki.ts.net
-# Container "shiori" memakai jaringan milik "ts", sehingga tidak bisa melihat container Arise
-# dan tidak membuka port apa pun di laptop.
+# Kedua container ada di jaringan Docker pribadi milik Shiori (bukan jaringan Arise),
+# dan tidak membuka port apa pun di laptop. "ts" meneruskan tamu ke http://shiori:8080.
 #   ./server.sh up
 name: shiori
 
 services:
   ts:
     image: tailscale/tailscale:stable
-    hostname: shiori
     restart: unless-stopped
     environment:
       TS_AUTHKEY: ${TS_AUTHKEY:-}            # hanya dipakai sekali saat pertama login ke tailnet
@@ -25,8 +24,6 @@ services:
     build: { context: ., network: host }   # host net: build ikut VPN host, sama seperti Arise
     image: shiori
     restart: unless-stopped
-    network_mode: service:ts
-    depends_on: [ts]
     # jalan sebagai pemilik folder ./data (server.sh mengisi ini otomatis)
     user: "${SHIORI_UID:-1000}:${SHIORI_GID:-1000}"
     environment:
