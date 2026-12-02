@@ -522,6 +522,7 @@ a.link { text-decoration: none; }
 .resume-input:focus { border-color: var(--accent); }
 @media (max-width: 720px) {
   .editor .topbar { flex-wrap: wrap; }
+  .editor .topbar-right { flex-wrap: wrap; gap: 6px 16px; min-width: 0; }
   .editor-status { order: 3; width: 100%; justify-content: space-between; }
 }
 
@@ -752,3 +753,36 @@ a.link { text-decoration: none; }
 .syn-tr { border: 0; background: none; padding: 0 0 0 3px; color: var(--ink); font-size: 12px; text-decoration: underline dotted #c9b48c; text-underline-offset: 3px; }
 .syn-row { display: flex; flex-wrap: wrap; gap: 5px; }
 .syn-credit { margin-top: 22px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+
+/* ── versi (branch cerita) ── */
+.ver-chip { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 2px 10px; font-size: 12px; color: var(--muted);
+  max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ver-chip:hover { color: var(--accent); border-color: var(--accent); }
+.ver-current { border-color: var(--accent) !important; margin-bottom: 14px; }
+.ver-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ver-name { border: 0; background: none; padding: 0; font-weight: 600; font-size: 15px; text-align: left; cursor: text; overflow-wrap: anywhere; }
+.ver-name:hover { text-decoration: underline dotted; }
+.ver-rename { flex: 1; }
+.ver-rename input { width: 100%; border: 1px solid var(--accent); border-radius: 8px; padding: 4px 8px; font-size: 15px; outline: none; }
+.ver-badge { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); white-space: nowrap; }
+.ver-new { display: flex; gap: 8px; flex-wrap: wrap; }
+.ver-form { margin-bottom: 8px; }
+.ch-versions { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--muted); font-family: var(--sans); }
+
+.cmp { position: fixed; inset: 0; z-index: 40; background: var(--paper); display: flex; flex-direction: column; animation: fadein .2s; }
+.cmp-bar { display: flex; align-items: center; gap: 14px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: #fdfaf4; }
+.cmp-bar .muted { flex: 1; }
+.cmp-cols { flex: 1; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
+.cmp-col { padding: 20px 28px 60px; min-width: 0; }
+.cmp-col + .cmp-col { border-left: 1px solid var(--line); }
+.cmp-col header { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 12px; position: sticky; top: 0; }
+.cmp-text { white-space: pre-wrap; font-family: var(--serif); font-size: 17px; line-height: 1.7; overflow-wrap: anywhere; }
+.cmp-col.old mark { background: #f6d7cf; color: inherit; text-decoration: line-through; text-decoration-color: rgba(160,60,40,.45); border-radius: 3px; }
+.cmp-col.new mark { background: #d8ecc9; color: inherit; border-radius: 3px; }
+@media (max-width: 720px) {
+  .cmp-cols { grid-template-columns: 1fr; }
+  .cmp-col + .cmp-col { border-left: 0; border-top: 1px solid var(--line); }
+  .cmp-col { padding: 16px 18px 30px; }
+  .cmp-bar { flex-wrap: wrap; padding: 10px 14px; }
+  .cmp-bar .muted { order: 3; flex-basis: 100%; }
+}

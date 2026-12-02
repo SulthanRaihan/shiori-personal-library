@@ -3,6 +3,7 @@ import { db, uid, wordCount, IMAGE_TYPES, type Block, type BookKind, type Chapte
 import { go } from './App'
 import { AssetImage } from './AssetImage'
 import History from './History'
+import Versions from './Versions'
 import { CastDrawer } from './Cast'
 import { SaveTemplate } from './Templates'
 import Synonyms, { matchCase, wordAt, type WordTarget } from './Synonyms'
@@ -24,6 +25,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   const insertAt = useRef(0)
   const [history, setHistory] = useState(false)
   const [cast, setCast] = useState(false)
+  const [versions, setVersions] = useState(false)
   const [syn, setSyn] = useState<WordTarget | null | false>(false) // false = tertutup, null = terbuka tanpa kata
   const lastSel = useRef<{ blockId: string; start: number; end: number } | null>(null)
   const [savingTpl, setSavingTpl] = useState<BookKind | null>(null)
@@ -229,6 +231,11 @@ export default function Editor({ chapterId }: { chapterId: string }) {
               Revise
             </button>
           </span>
+          {ch.versionName && (
+            <button className="ver-chip" onClick={() => setVersions(true)} title="You're writing in this version">
+              ⑂ {ch.versionName}
+            </button>
+          )}
           <span className="muted small">
             {mode === 'revise' && `${wordCount(blocks).toLocaleString()} words · `}
             {saved ? 'Saved' : 'Saving…'}
@@ -240,6 +247,9 @@ export default function Editor({ chapterId }: { chapterId: string }) {
           </button>
           <button className="link" onClick={() => setCast(true)}>
             Cast
+          </button>
+          <button className="link" onClick={() => setVersions(true)} title="Other versions of this chapter">
+            Versions
           </button>
           <button className="link" onClick={() => setHistory(true)}>
             History
@@ -341,6 +351,26 @@ export default function Editor({ chapterId }: { chapterId: string }) {
       {savingTpl && <SaveTemplate chapter={ch} kind={savingTpl} onClose={() => setSavingTpl(null)} say={say} />}
       {syn !== false && <Synonyms target={syn} onReplace={replaceWord} onClose={() => setSyn(false)} />}
       {cast && <CastDrawer chapter={ch} onClose={() => setCast(false)} />}
+      {versions && (
+        <Versions
+          chapter={ch}
+          flush={flush}
+          onClose={() => setVersions(false)}
+          onSwitched={(c, from) => {
+            clearTimeout(timer.current)
+            latest.current = null
+            setCh(c)
+            setSaved(true)
+            say(`Now writing in “${c.versionName}”. “${from}” is kept under Versions.`)
+          }}
+          onRename={(versionName) => update((c) => ({ ...c, versionName }), false)}
+          onInsert={(bs) => {
+            setBlocks((all) => [...all, ...bs.map((x) => ({ ...x, id: uid() }))])
+            say('Copied to the end of this version')
+          }}
+          say={say}
+        />
+      )}
       {history && (
         <History
           chapter={ch}

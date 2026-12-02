@@ -67,6 +67,9 @@ export function openDb(dataDir: string) {
     CREATE TABLE IF NOT EXISTS progress (
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, book_id TEXT NOT NULL, words INTEGER NOT NULL,
       PRIMARY KEY (user_id, day, book_id));
+    CREATE TABLE IF NOT EXISTS branches (
+      id TEXT PRIMARY KEY, chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE, data TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS branches_chapter ON branches(chapter_id);
     CREATE TABLE IF NOT EXISTS book_locks (
       book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE, hash TEXT NOT NULL, created_at INTEGER NOT NULL);
   `)
@@ -173,7 +176,11 @@ export function createApp(opts: Options) {
   }
   const publishedChapters = (bookId: string) =>
     (db.prepare(`SELECT data FROM chapters WHERE book_id = ? AND json_extract(data, '$.published') = 1`).all(bookId) as { data: string }[]).map(
-      (r) => JSON.parse(r.data),
+      (r) => {
+        // catatan pribadi penulis tidak ikut ke pembaca
+        const { resumeNote: _n, versionName: _v, mode: _m, ...ch } = JSON.parse(r.data)
+        return ch
+      },
     )
   // buku publik yang boleh dilihat sesama anggota
   const isVisiblePublic = (r: BookRow) =>
@@ -193,6 +200,9 @@ export function createApp(opts: Options) {
         .prepare('SELECT 1 FROM snapshots s JOIN chapters c ON c.id = s.chapter_id JOIN books b ON b.id = c.book_id WHERE b.owner_id = ? AND instr(s.data, ?) > 0')
         .get(ownerId, id) ||
       db.prepare('SELECT 1 FROM scraps s JOIN books b ON b.id = s.book_id WHERE b.owner_id = ? AND instr(s.data, ?) > 0').get(ownerId, id) ||
+      db
+        .prepare('SELECT 1 FROM branches v JOIN chapters c ON c.id = v.chapter_id JOIN books b ON b.id = c.book_id WHERE b.owner_id = ? AND instr(v.data, ?) > 0')
+        .get(ownerId, id) ||
       db.prepare('SELECT 1 FROM cards k JOIN books b ON b.id = k.book_id WHERE b.owner_id = ? AND instr(k.data, ?) > 0').get(ownerId, id) ||
       db.prepare(`SELECT 1 FROM books WHERE owner_id = ? AND json_extract(data, '$.coverAssetId') = ?`).get(ownerId, id)
     )
@@ -371,6 +381,10 @@ export function createApp(opts: Options) {
     db
       .prepare('SELECT c.book_id, b.owner_id FROM snapshots s JOIN chapters c ON c.id = s.chapter_id JOIN books b ON b.id = c.book_id WHERE s.id = ?')
       .get(id) as { book_id: string; owner_id: number } | undefined
+  const viaBranch = (id: string) =>
+    db
+      .prepare('SELECT c.book_id, b.owner_id FROM branches v JOIN chapters c ON c.id = v.chapter_id JOIN books b ON b.id = c.book_id WHERE v.id = ?')
+      .get(id) as { book_id: string; owner_id: number } | undefined
   for (const path of ['/books/:id/chapters', '/books/:id/export.epub', '/books/:id/scraps', '/books/:id/cards']) api.use(path, guard(bookOwner))
   api.on(['PUT', 'DELETE'], '/books/:id', guard(bookOwner))
   api.use('/chapters/:id', guard(viaChapter))
@@ -378,6 +392,8 @@ export function createApp(opts: Options) {
   api.use('/snapshots/:id', guard(viaSnapshot))
   api.use('/snapshots/:id/*', guard(viaSnapshot))
   api.use('/scraps/:id', guard(via('scraps')))
+  api.use('/branches/:id', guard(viaBranch))
+  api.use('/branches/:id/*', guard(viaBranch))
   api.use('/cards/:id', guard(via('cards')))
 
   const PIN_RULE = 'Use 4–64 characters'
@@ -516,6 +532,9 @@ export function createApp(opts: Options) {
         assetIdsIn(x.data),
       ),
       ...(db.prepare('SELECT data FROM scraps WHERE book_id = ?').all(r.id) as { data: string }[]).flatMap((x) => assetIdsIn(x.data)),
+      ...(db.prepare('SELECT v.data FROM branches v JOIN chapters c ON c.id = v.chapter_id WHERE c.book_id = ?').all(r.id) as { data: string }[]).flatMap((x) =>
+        assetIdsIn(x.data),
+      ),
       ...(db.prepare('SELECT data FROM cards WHERE book_id = ?').all(r.id) as { data: string }[]).flatMap((x) => assetIdsIn(x.data)),
     ]
     db.prepare('DELETE FROM books WHERE id = ?').run(r.id) // bab, snapshot, potongan & kartu ikut terhapus (cascade)
@@ -541,7 +560,10 @@ export function createApp(opts: Options) {
   api.get('/books/:id/chapters', (c) => {
     const r = bookRow(c.req.param('id'))
     if (!r || r.owner_id !== me(c).id) return c.json([], 404)
-    return c.json((db.prepare('SELECT data FROM chapters WHERE book_id = ?').all(r.id) as { data: string }[]).map((x) => JSON.parse(x.data)))
+    const rows = db
+      .prepare('SELECT c.data, (SELECT count(*) FROM branches v WHERE v.chapter_id = c.id) n FROM chapters c WHERE c.book_id = ?')
+      .all(r.id) as { data: string; n: number }[]
+    return c.json(rows.map((x) => ({ ...JSON.parse(x.data), versions: x.n })))
   })
   // pencarian, hanya di buku sendiri: judul buku, tag, judul bab, isi teks & caption gambar
   api.get('/search', (c) => {
@@ -593,6 +615,8 @@ export function createApp(opts: Options) {
     const exists = db.prepare('SELECT book_id FROM chapters WHERE id = ?').get(id) as { book_id: string } | undefined
     if (exists && bookRow(exists.book_id)?.owner_id !== u.id) return c.json({ error: 'Not found' }, 404)
     ch.published = ch.published === true
+    delete ch.versions // hitungan dari daftar bab, bukan bagian isi
+    if (ch.versionName !== undefined) ch.versionName = str(ch.versionName, 60)
     const before = db.prepare('SELECT data FROM chapters WHERE id = ?').get(id) as { data: string } | undefined
     const added = proseWords(ch.blocks) - (before ? proseWords(JSON.parse(before.data).blocks) : 0)
     if (added > 0)
@@ -616,6 +640,7 @@ export function createApp(opts: Options) {
     const used = [
       ...assetIdsIn(row.data),
       ...(db.prepare('SELECT data FROM snapshots WHERE chapter_id = ?').all(c.req.param('id')) as { data: string }[]).flatMap((x) => assetIdsIn(x.data)),
+      ...(db.prepare('SELECT data FROM branches WHERE chapter_id = ?').all(c.req.param('id')) as { data: string }[]).flatMap((x) => assetIdsIn(x.data)),
     ]
     db.prepare('DELETE FROM chapters WHERE id = ?').run(c.req.param('id'))
     await removeUnused(used, u.id)
@@ -706,6 +731,72 @@ export function createApp(opts: Options) {
     if (!snap) return c.json({ error: 'Not found' }, 404)
     db.prepare('DELETE FROM snapshots WHERE id = ?').run(snap.id)
     await removeUnused(assetIdsIn(snap.data), me(c).id)
+    return c.json({ ok: true })
+  })
+
+  // ── versi (branch cerita): bab punya satu versi aktif (isi bab) + versi lain yang disimpan di samping ──
+  // Tukar versi = isi aktif pindah ke baris branch, isi branch jadi isi bab. Tidak ada yang hilang, tidak dihitung sebagai kata baru.
+  const MAX_BRANCHES = 20
+  const branchOwned = (id: string, userId: number) =>
+    db
+      .prepare('SELECT v.id, v.chapter_id, v.data, v.created_at FROM branches v JOIN chapters c ON c.id = v.chapter_id JOIN books b ON b.id = c.book_id WHERE v.id = ? AND b.owner_id = ?')
+      .get(id, userId) as { id: string; chapter_id: string; data: string; created_at: number } | undefined
+  const branchOut = (r: { id: string; data: string; created_at: number }) => ({ id: r.id, createdAt: r.created_at, ...JSON.parse(r.data) })
+  const versionOf = (ch: { versionName?: string; title?: string; blocks?: unknown }, name: string) =>
+    JSON.stringify({ name, title: ch.title ?? '', blocks: ch.blocks ?? [], updatedAt: Date.now() })
+  const MAIN = 'Main version'
+
+  api.get('/chapters/:id/branches', (c) => {
+    if (!chapterOwned(c.req.param('id'), me(c).id)) return c.json([], 404)
+    const rows = db.prepare('SELECT id, data, created_at FROM branches WHERE chapter_id = ? ORDER BY created_at').all(c.req.param('id'))
+    return c.json((rows as { id: string; data: string; created_at: number }[]).map(branchOut))
+  })
+  // versi baru: salinan isi sekarang (atau halaman kosong)
+  api.post('/chapters/:id/branches', async (c) => {
+    const row = chapterOwned(c.req.param('id'), me(c).id)
+    if (!row) return c.json({ error: 'Not found' }, 404)
+    const n = (db.prepare('SELECT count(*) n FROM branches WHERE chapter_id = ?').get(c.req.param('id')) as { n: number }).n
+    if (n >= MAX_BRANCHES) return c.json({ error: `A chapter can have up to ${MAX_BRANCHES + 1} versions` }, 400)
+    const body = await c.req.json<{ name?: unknown; blank?: unknown }>().catch(() => ({}) as { name?: unknown; blank?: unknown })
+    const name = str(body.name, 60).trim() || `Version ${n + 2}`
+    const ch = JSON.parse(row.data)
+    const id = randomUUID()
+    const data = body.blank === true ? versionOf({ title: ch.title, blocks: [{ id: randomUUID(), type: 'text', text: '' }] }, name) : versionOf(ch, name)
+    db.prepare('INSERT INTO branches (id, chapter_id, data, created_at) VALUES (?, ?, ?, ?)').run(id, c.req.param('id'), data, Date.now())
+    return c.json(branchOut({ id, data, created_at: Date.now() }))
+  })
+  api.put('/branches/:id', async (c) => {
+    const v = branchOwned(c.req.param('id'), me(c).id)
+    if (!v) return c.json({ error: 'Not found' }, 404)
+    const body = await c.req.json<{ name?: unknown }>().catch(() => ({}) as { name?: unknown })
+    const name = str(body.name, 60).trim()
+    if (!name) return c.json({ error: 'Give the version a name' }, 400)
+    db.prepare('UPDATE branches SET data = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(v.data), name }), v.id)
+    return c.json({ ok: true })
+  })
+  api.post('/branches/:id/switch', (c) => {
+    const v = branchOwned(c.req.param('id'), me(c).id)
+    if (!v) return c.json({ error: 'Not found' }, 404)
+    const row = chapterOwned(v.chapter_id, me(c).id)!
+    const ch = JSON.parse(row.data)
+    const b = JSON.parse(v.data)
+    const next = { ...ch, title: b.title, blocks: b.blocks, versionName: b.name, updatedAt: Date.now() }
+    db.exec('BEGIN')
+    try {
+      db.prepare('UPDATE branches SET data = ? WHERE id = ?').run(versionOf(ch, ch.versionName || MAIN), v.id)
+      db.prepare('UPDATE chapters SET data = ? WHERE id = ?').run(JSON.stringify(next), v.chapter_id)
+      db.exec('COMMIT')
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
+    return c.json(next)
+  })
+  api.delete('/branches/:id', async (c) => {
+    const v = branchOwned(c.req.param('id'), me(c).id)
+    if (!v) return c.json({ error: 'Not found' }, 404)
+    db.prepare('DELETE FROM branches WHERE id = ?').run(v.id)
+    await removeUnused(assetIdsIn(v.data), me(c).id)
     return c.json({ ok: true })
   })
 

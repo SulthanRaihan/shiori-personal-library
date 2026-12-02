@@ -172,7 +172,7 @@ test('images: private unless used in a published chapter of a public book', asyn
 test('share links show only published chapters', async () => {
   const b = book('Shared')
   await alice('PUT', `books/${b.id}`, b)
-  const out = chapter(b.id, true, { title: 'Out' })
+  const out = chapter(b.id, true, { title: 'Out', resumeNote: 'secret plan', versionName: 'Dark ending', mode: 'revise' })
   const hid = chapter(b.id, false, { title: 'Hidden' })
   await alice('PUT', `chapters/${out.id}`, out)
   await alice('PUT', `chapters/${hid.id}`, hid)
@@ -182,6 +182,7 @@ test('share links show only published chapters', async () => {
     s.chapters.map((c: any) => c.title),
     ['Out'],
   )
+  for (const k of ['resumeNote', 'versionName', 'mode']) assert.equal(k in s.chapters[0], false) // catatan pribadi tidak ikut
   assert.equal((await bob('GET', 'library')).json.some((x: any) => x.title === 'Shared'), false) // link ≠ publik
 })
 
@@ -493,6 +494,57 @@ test('thesaurus: Indonesian and English synonyms, with simple word forms', async
   assert.equal(nya.id.lemma, 'rumah')
   assert.deepEqual((await alice('GET', 'thesaurus?q=qzxv')).json, { query: 'qzxv', id: null, en: null })
   assert.equal((await stranger('GET', 'thesaurus?q=indah')).status, 401)
+})
+
+test('story versions: copy, switch without losing text, private, no word credit', async () => {
+  const b = book('Branchy')
+  await alice('PUT', `books/${b.id}`, b)
+  const text = (t: string) => [{ id: randomUUID(), type: 'text', text: t }]
+  const ch = chapter(b.id, false, { blocks: text('She opened the door.') })
+  await alice('PUT', `chapters/${ch.id}`, ch)
+  const wordsBefore = (await alice('GET', 'progress')).json.total
+
+  const v = (await alice('POST', `chapters/${ch.id}/branches`, { name: 'Dark ending' })).json
+  assert.equal(v.name, 'Dark ending')
+  assert.equal(v.blocks[0].text, 'She opened the door.') // salinan isi sekarang
+  const blank = (await alice('POST', `chapters/${ch.id}/branches`, { blank: true })).json
+  assert.equal(blank.name, 'Version 3')
+  assert.equal(blank.blocks[0].text, '')
+
+  // tukar: versi aktif pindah ke daftar, isi branch jadi isi bab
+  await alice('PUT', `chapters/${ch.id}`, { ...ch, blocks: text('She opened the door slowly.') })
+  const total1 = (await alice('GET', 'progress')).json.total
+  const sw = (await alice('POST', `branches/${v.id}/switch`)).json
+  assert.equal(sw.versionName, 'Dark ending')
+  assert.equal(sw.blocks[0].text, 'She opened the door.')
+  assert.equal((await alice('GET', `chapters/${ch.id}`)).json.blocks[0].text, 'She opened the door.')
+  const list = (await alice('GET', `chapters/${ch.id}/branches`)).json
+  assert.equal(list.length, 2)
+  assert.equal(list.find((x: { id: string }) => x.id === v.id).name, 'Main version')
+  assert.equal(list.find((x: { id: string }) => x.id === v.id).blocks[0].text, 'She opened the door slowly.')
+  assert.equal((await alice('GET', 'progress')).json.total, total1) // menukar bukan menulis
+  assert.ok(total1 > wordsBefore)
+
+  // jumlah versi di daftar bab, tidak ikut tersimpan
+  assert.equal((await alice('GET', `books/${b.id}/chapters`)).json[0].versions, 2)
+  await alice('PUT', `chapters/${ch.id}`, { ...sw, versions: 2 })
+  assert.equal((await alice('GET', `chapters/${ch.id}`)).json.versions, undefined)
+
+  assert.equal((await alice('PUT', `branches/${v.id}`, { name: '  ' })).status, 400)
+  await alice('PUT', `branches/${v.id}`, { name: 'Gentle' })
+  assert.equal((await alice('GET', `chapters/${ch.id}/branches`)).json[0].name, 'Gentle')
+
+  // orang lain tidak bisa melihat, menukar, atau menghapus
+  assert.equal((await bob('GET', `chapters/${ch.id}/branches`)).status, 404)
+  assert.equal((await bob('POST', `chapters/${ch.id}/branches`, {})).status, 404)
+  assert.equal((await bob('POST', `branches/${v.id}/switch`)).status, 404)
+  assert.equal((await bob('PUT', `branches/${v.id}`, { name: 'x' })).status, 404)
+  assert.equal((await bob('DELETE', `branches/${v.id}`)).status, 404)
+
+  assert.equal((await alice('DELETE', `branches/${blank.id}`)).status, 200)
+  assert.equal((await alice('GET', `chapters/${ch.id}/branches`)).json.length, 1)
+  await alice('DELETE', `chapters/${ch.id}`)
+  assert.equal((await alice('GET', `branches/${v.id}`)).status, 404)
 })
 
 test('ideas inbox: private, book must be your own, cleared book becomes unsorted', async () => {

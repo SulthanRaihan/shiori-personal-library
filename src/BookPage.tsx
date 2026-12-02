@@ -217,7 +217,14 @@ export default function BookPage({ bookId }: { bookId: string }) {
             <button className="chapter-main" onClick={() => go(`/write/${c.id}`)}>
               <span className="ch-num">{journal ? '' : `${i + 1}.`}</span>
               <span className="ch-body">
-                <strong>{c.title || 'Untitled'}</strong>
+                <strong>
+                  {c.title || 'Untitled'}
+                  {!!c.versions && (
+                    <span className="ch-versions" title={`${c.versions + 1} versions — writing in “${c.versionName || 'Main version'}”`}>
+                      ⑂ {c.versions + 1}
+                    </span>
+                  )}
+                </strong>
                 <span className="muted">{excerpt(c) || 'Empty'}</span>
               </span>
             </button>

@@ -69,7 +69,10 @@ export type Chapter = {
   published?: boolean
   mode?: 'draft' | 'revise'
   resumeNote?: string
+  versionName?: string // nama versi yang sedang aktif (kosong = belum pernah bercabang)
+  versions?: number // jumlah versi lain, hanya dari daftar bab
 }
+export type Branch = { id: string; createdAt: number; updatedAt: number; name: string; title: string; blocks: Block[] }
 
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone
 
@@ -161,6 +164,16 @@ export const db = {
     call<{ id: string }>(`chapters/${chapterId}/snapshots`, send('POST', { name, reason })),
   restoreSnapshot: (id: string) => call<Chapter>(`snapshots/${id}/restore`, { method: 'POST' }),
   deleteSnapshot: (id: string) => call(`snapshots/${id}`, { method: 'DELETE' }),
+  branches: (chapterId: string) => call<Branch[]>(`chapters/${chapterId}/branches`),
+  addBranch: async (chapterId: string, name: string, blank = false) => {
+    const res = await fetch(`api/chapters/${chapterId}/branches`, send('POST', { name, blank })).catch(offline)
+    const j = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(j.error ?? 'Could not create the version')
+    return j as Branch
+  },
+  renameBranch: (id: string, name: string) => post(`branches/${id}`, 'PUT', { name }),
+  switchBranch: (id: string) => call<Chapter>(`branches/${id}/switch`, { method: 'POST' }),
+  deleteBranch: (id: string) => call(`branches/${id}`, { method: 'DELETE' }),
   scraps: (bookId: string) => call<Scrap[]>(`books/${bookId}/scraps`),
   addScrap: (bookId: string, blocks: Block[], source: string) => call(`books/${bookId}/scraps`, send('POST', { blocks, source })),
   deleteScrap: (id: string) => call(`scraps/${id}`, { method: 'DELETE' }),
