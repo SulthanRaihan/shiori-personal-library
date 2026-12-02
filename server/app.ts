@@ -6,6 +6,7 @@ import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from
 import { mkdirSync } from 'node:fs'
 import { readFile, writeFile, unlink } from 'node:fs/promises'
 import { buildEpub, type EpubImage } from './epub.ts'
+import { lookup } from './thesaurus.ts'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -866,6 +867,13 @@ export function createApp(opts: Options) {
     if (!Number.isFinite(n) || n < 0 || n > 20000) return c.json({ error: 'Pick a goal between 0 and 20,000 words' }, 400)
     db.prepare('UPDATE users SET daily_goal = ? WHERE id = ?').run(n, me(c).id)
     return c.json({ ok: true })
+  })
+
+  // ── kamus sinonim (offline) ──
+  api.get('/thesaurus', (c) => {
+    const q = (c.req.query('q') ?? '').trim()
+    if (!q || q.length > 40) return c.json({ query: q, id: null, en: null })
+    return c.json(lookup(q))
   })
 
   // ── inbox ide: catatan cepat, nanti dipindah ke buku ──

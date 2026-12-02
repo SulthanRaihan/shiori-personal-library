@@ -35,6 +35,9 @@ export type Progress = {
   books: { bookId: string | null; title: string; color: string; words: number }[]
 }
 
+export type ThesaurusLang = { lemma: string; best: string[]; groups: { pos: string; synonyms: string[]; translations: string[] }[] } | null
+export type Thesaurus = { query: string; id: ThesaurusLang; en: ThesaurusLang }
+
 export type CardType = 'character' | 'place' | 'thing'
 export type Card = { id: string; bookId: string; type: CardType; name: string; aliases: string[]; summary: string; notes: string; assetId: string | null; createdAt?: number }
 
@@ -180,6 +183,7 @@ export const db = {
   deleteTemplate: (id: string) => call(`templates/${id}`, { method: 'DELETE' }),
   progress: () => call<Progress>('progress'),
   setGoal: (goal: number) => post('progress/goal', 'PUT', { goal }),
+  thesaurus: (q: string) => call<Thesaurus>(`thesaurus?q=${encodeURIComponent(q)}`),
   ideas: () => call<Idea[]>('ideas'),
   addIdea: async (text: string, bookId: string | null) => {
     const res = await fetch('api/ideas', send('POST', { text, bookId })).catch(offline)

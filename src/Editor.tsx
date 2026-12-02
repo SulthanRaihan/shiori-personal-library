@@ -5,6 +5,7 @@ import { AssetImage } from './AssetImage'
 import History from './History'
 import { CastDrawer } from './Cast'
 import { SaveTemplate } from './Templates'
+import Synonyms, { matchCase, wordAt, type WordTarget } from './Synonyms'
 import { repeatedWords } from './repeated'
 
 type TextType = 'text' | 'heading' | 'quote'
@@ -23,6 +24,8 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   const insertAt = useRef(0)
   const [history, setHistory] = useState(false)
   const [cast, setCast] = useState(false)
+  const [syn, setSyn] = useState<WordTarget | null | false>(false) // false = tertutup, null = terbuka tanpa kata
+  const lastSel = useRef<{ blockId: string; start: number; end: number } | null>(null)
   const [savingTpl, setSavingTpl] = useState<BookKind | null>(null)
   const [note, setNote] = useState<string | null>(null) // banner "lanjut dari sini"
   const [leaving, setLeaving] = useState<string | null>(null) // tujuan saat menanyakan catatan
@@ -52,6 +55,16 @@ export default function Editor({ chapterId }: { chapterId: string }) {
     pendingSave = p.catch(() => {})
     await p
   }
+  // ingat pilihan teks terakhir di sebuah blok (untuk kamus sinonim)
+  useEffect(() => {
+    const on = () => {
+      const el = document.activeElement
+      if (el instanceof HTMLTextAreaElement && el.dataset.block) lastSel.current = { blockId: el.dataset.block, start: el.selectionStart, end: el.selectionEnd }
+    }
+    document.addEventListener('selectionchange', on)
+    return () => document.removeEventListener('selectionchange', on)
+  }, [])
+
   useEffect(() => {
     addEventListener('beforeunload', flush)
     return () => {
@@ -120,6 +133,33 @@ export default function Editor({ chapterId }: { chapterId: string }) {
     a.focus()
     a.setSelectionRange(at, at + word.length)
     a.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
+
+  function openSynonyms() {
+    const s = lastSel.current
+    const b = s && ch!.blocks.find((x) => x.id === s.blockId)
+    const w = b && 'text' in b ? wordAt(b.text, s!.start, s!.end) : null
+    setSyn(w && s ? { blockId: s.blockId, ...w } : null)
+  }
+  function replaceWord(next: string) {
+    if (!syn) return
+    const b = ch!.blocks.find((x) => x.id === syn.blockId)
+    if (!b || !('text' in b) || b.text.slice(syn.start, syn.end) !== syn.word) {
+      say('That word has changed — select it again')
+      return setSyn(null)
+    }
+    const word = matchCase(syn.word, next)
+    const text = b.text.slice(0, syn.start) + word + b.text.slice(syn.end)
+    setBlocks((all) => all.map((x) => (x.id === b.id ? { ...b, text } : x)))
+    say(`“${syn.word}” → “${word}”`)
+    const at = { blockId: b.id, start: syn.start, end: syn.start + word.length }
+    setSyn(false)
+    // pilih kata baru supaya mudah diganti lagi
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLTextAreaElement>(`textarea[data-block="${b.id}"]`)
+      el?.focus()
+      el?.setSelectionRange(at.start, at.end)
+    })
   }
 
   function insert(index: number, block: Block) {
@@ -195,6 +235,9 @@ export default function Editor({ chapterId }: { chapterId: string }) {
           </span>
         </span>
         <span className="topbar-right">
+          <button className="link" onMouseDown={(e) => e.preventDefault()} onClick={openSynonyms} title="Synonyms for the selected word">
+            Synonyms
+          </button>
           <button className="link" onClick={() => setCast(true)}>
             Cast
           </button>
@@ -296,6 +339,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
       </article>
 
       {savingTpl && <SaveTemplate chapter={ch} kind={savingTpl} onClose={() => setSavingTpl(null)} say={say} />}
+      {syn !== false && <Synonyms target={syn} onReplace={replaceWord} onClose={() => setSyn(false)} />}
       {cast && <CastDrawer chapter={ch} onClose={() => setCast(false)} />}
       {history && (
         <History
@@ -409,6 +453,7 @@ function BlockView({
   return (
     <AutoText
       className={`b-${block.type}`}
+      blockId={block.id}
       placeholder={block.type === 'heading' ? 'Heading' : block.type === 'quote' ? 'Quote' : 'Write something…'}
       value={block.text}
       focus={focus}
@@ -470,6 +515,7 @@ function AutoText(props: {
   onBackspaceEmpty?: () => void
   onPasteImages?: (files: File[]) => void
   spellCheck?: boolean
+  blockId?: string
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
@@ -497,6 +543,7 @@ function AutoText(props: {
       ref={ref}
       rows={1}
       className={`autotext ${props.className}`}
+      data-block={props.blockId}
       spellCheck={props.spellCheck ?? false}
       autoCorrect={props.spellCheck ? 'on' : 'off'}
       placeholder={props.placeholder}

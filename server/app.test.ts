@@ -479,6 +479,22 @@ test('progress log: words added per day and book, private, goal', async () => {
   assert.equal((await alice('GET', 'progress')).json.books.find((x: { title: string }) => x.title === 'Deleted book').words, 5)
 })
 
+test('thesaurus: Indonesian and English synonyms, with simple word forms', async () => {
+  const id = (await alice('GET', 'thesaurus?q=Indah')).json
+  assert.ok(id.id.groups.length > 0)
+  assert.ok(id.id.groups.flatMap((g: { synonyms: string[] }) => g.synonyms).length > 0)
+  assert.ok(!id.id.groups.some((g: { synonyms: string[] }) => g.synonyms.includes('indah'))) // kata itu sendiri tidak diulang
+
+  const en = (await alice('GET', 'thesaurus?q=walked')).json
+  assert.equal(en.en.lemma, 'walk')
+  assert.ok(en.en.groups.some((g: { translations: string[] }) => g.translations.length > 0)) // padanan Indonesia
+
+  const nya = (await alice('GET', 'thesaurus?q=rumahnya')).json
+  assert.equal(nya.id.lemma, 'rumah')
+  assert.deepEqual((await alice('GET', 'thesaurus?q=qzxv')).json, { query: 'qzxv', id: null, en: null })
+  assert.equal((await stranger('GET', 'thesaurus?q=indah')).status, 401)
+})
+
 test('ideas inbox: private, book must be your own, cleared book becomes unsorted', async () => {
   const b = book('Idea target')
   await alice('PUT', `books/${b.id}`, b)
