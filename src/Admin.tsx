@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
 import { db } from './db'
 import { go, useMe } from './App'
 import { fmtDate } from './BookPage'
@@ -28,8 +29,8 @@ export default function Admin() {
   return (
     <div className="paper page-enter">
       <nav className="topbar">
-        <button className="link" onClick={() => go('/account')}>
-          ← Account
+        <button className="crumb" onClick={() => go('/account')}>
+          <ArrowLeft /> Account
         </button>
       </nav>
       <div className="narrow">

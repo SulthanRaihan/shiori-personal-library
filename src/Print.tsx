@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
 import { db, assetUrl, type Book, type Chapter } from './db'
 import { go } from './App'
 import { fmtDate } from './BookPage'
@@ -46,7 +47,7 @@ export default function PrintBook({ bookId, size }: { bookId: string; size: Prin
       <style>{`@page { size: ${size === 'a5' ? 'A5' : 'A4'} portrait; margin: ${size === 'a5' ? '16mm 14mm 18mm' : '22mm 22mm 24mm'}; }`}</style>
       <div className="print-bar">
         <button className="link" onClick={() => history.back()}>
-          ← Back
+          <ArrowLeft /> Back
         </button>
         <span className="muted small">
           {size.toUpperCase()} · {chapters.length} {journal ? 'entries' : 'chapters'}

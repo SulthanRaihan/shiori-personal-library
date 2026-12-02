@@ -541,6 +541,18 @@ test('story versions: copy, switch without losing text, private, no word credit'
   assert.equal((await bob('PUT', `branches/${v.id}`, { name: 'x' })).status, 404)
   assert.equal((await bob('DELETE', `branches/${v.id}`)).status, 404)
 
+  // daftar buku: kapan terakhir menulis & jumlah bab; tidak ikut tersimpan
+  const listed = (await alice('GET', 'books')).json.find((x: { id: string }) => x.id === b.id)
+  assert.equal(listed.chapterCount, 1)
+  assert.ok(listed.lastWrittenAt > 0)
+  await alice('PUT', `books/${b.id}`, listed)
+  const row = (await alice('GET', `books/${b.id}`)).json
+  assert.equal('chapterCount' in row || 'lastWrittenAt' in row, false)
+  // lanjut menulis: bab terakhir milik sendiri
+  const recent = (await alice('GET', 'recent')).json
+  assert.equal(recent.bookId, b.id)
+  assert.notEqual((await bob('GET', 'recent')).json?.bookId, b.id)
+
   assert.equal((await alice('DELETE', `branches/${blank.id}`)).status, 200)
   assert.equal((await alice('GET', `chapters/${ch.id}/branches`)).json.length, 1)
   await alice('DELETE', `chapters/${ch.id}`)

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ArrowLeft, ArrowRight, BookCheck } from 'lucide-react'
 import { db, type Book, type Chapter } from './db'
 import { go } from './App'
 import { AssetImage } from './AssetImage'
@@ -31,7 +32,7 @@ export default function Reader({ chapterId }: { chapterId: string }) {
     <div className="paper reader page-enter">
       <nav className="topbar">
         <button className="link" onClick={() => go(`/book/${book.id}`)}>
-          ← {book.title}
+          <ArrowLeft /> {book.title}
         </button>
         <span className="muted small">
           {i + 1} / {siblings.length}
@@ -50,17 +51,19 @@ export default function Reader({ chapterId }: { chapterId: string }) {
       <footer className="read-nav">
         {prev ? (
           <button className="link" onClick={() => go(`/read/${prev.id}`)}>
-            ← {prev.title || 'Previous'}
+            <ArrowLeft /> {prev.title || 'Previous'}
           </button>
         ) : (
           <span />
         )}
         {next ? (
           <button className="link" onClick={() => go(`/read/${next.id}`)}>
-            {next.title || 'Next'} →
+            {next.title || 'Next'} <ArrowRight />
           </button>
         ) : (
-          <span className="muted small">The end ✻</span>
+          <span className="read-end">
+            <BookCheck /> The end
+          </span>
         )}
       </footer>
     </div>
@@ -71,7 +74,7 @@ export function ChapterBody({ ch, imgBase, bookId }: { ch: Chapter; imgBase?: st
   return (
     <>
       {ch.blocks.map((b) => {
-        if (b.type === 'divider') return <div key={b.id} className="read-divider">✻</div>
+        if (b.type === 'divider') return <div key={b.id} className="read-divider" />
         if (b.type === 'image')
           return (
             <figure key={b.id} className="figure">

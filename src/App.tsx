@@ -12,6 +12,7 @@ import Inbox, { QuickIdea } from './Ideas'
 import CastPage from './Cast'
 import { LockLayer } from './Lock'
 import ProgressPage from './Progress'
+import Shell, { type Section } from './Shell'
 import { db, type Me } from './db'
 
 // Routing lewat hash:
@@ -69,9 +70,24 @@ export default function App() {
   else if (name === 'cast') page = <CastPage key={id} bookId={id} openId={sub} />
   else if (name === 'inbox') page = <Inbox key={id} filter={id} />
   else page = <Shelf key="mine" mode={{ kind: 'mine' }} />
+  // halaman dengan sidebar/tab bar; editor, pembaca & cetak layar penuh
+  const section: Section | undefined = (
+    {
+      '': 'shelf',
+      book: 'shelf',
+      cast: 'shelf',
+      library: 'library',
+      u: 'library',
+      inbox: 'inbox',
+      log: 'log',
+      account: 'account',
+      admin: 'account',
+    } as Record<string, Section>
+  )[name] ?? (['write', 'read', 'r', 'print'].includes(name) ? undefined : 'shelf')
+  const content = <Fragment key={gen}>{page}</Fragment>
   return (
     <MeContext.Provider value={me}>
-      <Fragment key={gen}>{page}</Fragment>
+      {section !== undefined ? <Shell section={section}>{content}</Shell> : content}
       <LockLayer onUnlocked={() => setGen((g) => g + 1)} />
       {name !== 'print' && name !== 'inbox' && <QuickIdea bookId={name === 'book' ? id : undefined} chapterId={name === 'write' ? id : undefined} />}
     </MeContext.Provider>

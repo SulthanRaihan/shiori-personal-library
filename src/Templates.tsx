@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { X } from 'lucide-react'
 import { db, uid, type Block, type Book, type BookKind, type Chapter, type Template, type TextBlock } from './db'
 import { fmtDate } from './BookPage'
 
@@ -149,7 +150,7 @@ export function TemplatePicker({
               </button>
               {!t.builtIn && (
                 <button className="tpl-del" onClick={() => remove(t)} aria-label={`Delete ${t.name}`} title="Delete template">
-                  ×
+                  <X />
                 </button>
               )}
             </li>

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ShieldCheck } from 'lucide-react'
 import { db } from './db'
 import { go, useMe } from './App'
 
@@ -23,12 +24,10 @@ export default function Account({ onChange }: { onChange: () => void }) {
   return (
     <div className="paper page-enter">
       <nav className="topbar">
-        <button className="link" onClick={() => go('/')}>
-          ← My shelf
-        </button>
+        <span />
         {me.isAdmin && (
-          <button className="link" onClick={() => go('/admin')}>
-            Admin
+          <button className="ghost-btn" onClick={() => go('/admin')}>
+            <ShieldCheck /> Admin
           </button>
         )}
       </nav>

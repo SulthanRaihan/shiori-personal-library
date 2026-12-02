@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Trophy } from 'lucide-react'
 import { db, type Progress } from './db'
 import { go } from './App'
 
@@ -93,9 +94,7 @@ export default function ProgressPage() {
   return (
     <div className="paper page-enter">
       <nav className="topbar">
-        <button className="link" onClick={() => go('/')}>
-          ← My shelf
-        </button>
+        <span />
         <span className="muted small">{fmt(p.total)} words written with Shiori</span>
       </nav>
       <div className="log">
@@ -112,7 +111,9 @@ export default function ProgressPage() {
                 <span style={{ width: `${pct}%` }} className={pct >= 100 ? 'done' : ''} />
               </span>
             )}
-            {goal > 0 && stats.todayWords >= goal && <span className="log-sub done-msg">Goal reached ✻</span>}
+            {goal > 0 && stats.todayWords >= goal && <span className="log-sub done-msg">
+                <Trophy /> Goal reached
+              </span>}
           </div>
           <div className="log-card">
             <span className="log-label">Streak</span>

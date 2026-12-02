@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { db, uid, wordCount, IMAGE_TYPES, type Block, type BookKind, type Chapter } from './db'
+import { db, uid, wordCount, IMAGE_TYPES, type Block, type Book, type BookKind, type Chapter } from './db'
+import { ArrowLeft, BookOpen, Check, GitBranch, GripVertical, Heading2, History as HistoryIcon, Image as ImageIcon, LayoutTemplate, Loader, Minus, PenLine, Plus, Quote, Replace, Sparkles, Type, Users, X } from 'lucide-react'
+import { KindIcon } from './Cover'
 import { go } from './App'
 import { AssetImage } from './AssetImage'
 import History from './History'
@@ -34,6 +36,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   const edited = useRef(false)
   const hunt = useRef<Record<string, number>>({})
   const [toast, setToast] = useState('')
+  const [book, setBook] = useState<Book | null>(null)
   const toastTimer = useRef<number>(0)
   const say = (msg: string) => {
     setToast(msg)
@@ -46,6 +49,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
       if (!c) return go('/')
       setCh(c)
       if (c.resumeNote?.trim()) setNote(c.resumeNote)
+      db.book(c.bookId).then((b) => setBook(b ?? null), () => {})
     })
   }, [chapterId])
 
@@ -218,47 +222,55 @@ export default function Editor({ chapterId }: { chapterId: string }) {
 
   return (
     <div className={`paper editor ${mode} page-enter`}>
-      <nav className="topbar sticky">
-        <button className="link" onClick={() => leave(`/book/${ch.bookId}`)}>
-          ← Book
+      <nav className="ed-bar">
+        <button className="ed-back" onClick={() => leave(`/book/${ch.bookId}`)} title="Back to the book">
+          <ArrowLeft />
+          <span>{book?.title || 'Book'}</span>
         </button>
         <span className="editor-status">
           <span className="seg small-seg mode-seg">
             <button className={mode === 'draft' ? 'on' : ''} onClick={() => switchMode('draft')} title="Write freely: no spell check, no word count">
-              Draft
+              <PenLine /> Draft
             </button>
             <button className={mode === 'revise' ? 'on' : ''} onClick={() => switchMode('revise')} title="Polish: spell check, word count, repeated words">
-              Revise
+              <Sparkles /> Revise
             </button>
           </span>
           {ch.versionName && (
             <button className="ver-chip" onClick={() => setVersions(true)} title="You're writing in this version">
-              ⑂ {ch.versionName}
+              <GitBranch /> {ch.versionName}
             </button>
           )}
-          <span className="muted small">
+          <span className={`save-state ${saved ? '' : 'busy'}`}>
+            {saved ? <Check /> : <Loader />}
             {mode === 'revise' && `${wordCount(blocks).toLocaleString()} words · `}
-            {saved ? 'Saved' : 'Saving…'}
+            {saved ? 'Saved' : 'Saving'}
           </span>
         </span>
-        <span className="topbar-right">
-          <button className="link" onMouseDown={(e) => e.preventDefault()} onClick={openSynonyms} title="Synonyms for the selected word">
-            Synonyms
+        <span className="ed-tools">
+          <button onMouseDown={(e) => e.preventDefault()} onClick={openSynonyms} title="Synonyms for the selected word">
+            <Replace />
+            <span>Synonyms</span>
           </button>
-          <button className="link" onClick={() => setCast(true)}>
-            Cast
+          <button onClick={() => setCast(true)} title="Characters, places and notes">
+            <Users />
+            <span>Cast</span>
           </button>
-          <button className="link" onClick={() => setVersions(true)} title="Other versions of this chapter">
-            Versions
+          <button onClick={() => setVersions(true)} title="Other versions of this chapter">
+            <GitBranch />
+            <span>Versions</span>
           </button>
-          <button className="link" onClick={() => setHistory(true)}>
-            History
+          <button onClick={() => setHistory(true)} title="Snapshots of this chapter">
+            <HistoryIcon />
+            <span>History</span>
           </button>
-          <button className="link" onClick={() => db.book(ch.bookId).then((b) => b && setSavingTpl(b.kind))} title="Save as template">
-            Template
+          <button onClick={() => db.book(ch.bookId).then((b) => b && setSavingTpl(b.kind))} title="Save as template">
+            <LayoutTemplate />
+            <span>Template</span>
           </button>
-          <button className="link" onClick={() => leave(`/read/${ch.id}`)}>
-            Read
+          <button className="ed-read" onClick={() => leave(`/read/${ch.id}`)} title="Read this chapter">
+            <BookOpen />
+            <span>Read</span>
           </button>
         </span>
       </nav>
@@ -268,7 +280,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
           <span className="resume-label">Pick up from here</span>
           <p>{note}</p>
           <button className="icon" onClick={closeNote} title="Done, hide this note">
-            ×
+            <X />
           </button>
         </div>
       )}
@@ -278,7 +290,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
           <span className="muted small">Used often:</span>
           {repeated.map(([w, n]) => (
             <button key={w} onClick={() => findWord(w)} title="Show the next place this word appears">
-              {w} <span>×{n}</span>
+              {w} <span>{n}×</span>
             </button>
           ))}
         </div>
@@ -293,6 +305,12 @@ export default function Editor({ chapterId }: { chapterId: string }) {
           addImages(e.dataTransfer.files, blocks.length)
         }}
       >
+        {book && (
+          <p className="sheet-eyebrow">
+            <KindIcon kind={book.kind} />
+            {book.title || 'Untitled'} · {new Date(ch.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}
+          </p>
+        )}
         <AutoText
           className="ch-title"
           placeholder="Title"
@@ -312,7 +330,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
           >
             <div className="block-tools">
               <span className="handle" draggable onDragStart={() => setDragId(b.id)} onDragEnd={() => setDragId(null)} title="Drag to move">
-                ⋮⋮
+                <GripVertical />
               </span>
               {'text' in b && (
                 <select value={b.type} onChange={(e) => setBlocks((all) => all.map((x) => (x.id === b.id ? { ...b, type: e.target.value as TextType } : x)))}>
@@ -322,7 +340,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
                 </select>
               )}
               <button className="icon" onClick={() => removeBlock(b.id)} title="Delete block">
-                ×
+                <X />
               </button>
             </div>
 
@@ -424,19 +442,19 @@ function Inserter({ onPick }: { onPick: (t: Block['type']) => void }) {
   return (
     <div className={`inserter ${open ? 'open' : ''}`}>
       <button className="plus" onClick={() => setOpen(!open)} title="Insert block">
-        +
+        <Plus />
       </button>
       {open && (
         <div className="menu" onMouseLeave={() => setOpen(false)}>
           {(
             [
-              ['text', 'Text'],
-              ['heading', 'Heading'],
-              ['quote', 'Quote'],
-              ['image', 'Image'],
-              ['divider', 'Divider'],
+              ['text', 'Text', Type],
+              ['heading', 'Heading', Heading2],
+              ['quote', 'Quote', Quote],
+              ['image', 'Image', ImageIcon],
+              ['divider', 'Divider', Minus],
             ] as const
-          ).map(([t, label]) => (
+          ).map(([t, label, Icon]) => (
             <button
               key={t}
               onClick={() => {
@@ -444,6 +462,7 @@ function Inserter({ onPick }: { onPick: (t: Block['type']) => void }) {
                 onPick(t)
               }}
             >
+              <Icon />
               {label}
             </button>
           ))}

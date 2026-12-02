@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, Lock, LockKeyhole, LockOpen } from 'lucide-react'
 import { db, type Book } from './db'
 import { go } from './App'
 
@@ -65,7 +66,7 @@ function UnlockPrompt({ bookId, onDone }: { bookId: string; onDone: (ok: boolean
     <div className="scrim lock-scrim" onClick={() => onDone(false)}>
       <form className="dialog lock-dialog" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
         <div className="lock-icon" key={shake} data-shake={shake > 0}>
-          🔒
+          <LockKeyhole />
         </div>
         <h3>{title ? `“${title}” is locked` : 'This book is locked'}</h3>
         {!forgot ? (
@@ -107,7 +108,7 @@ function UnlockPrompt({ bookId, onDone }: { bookId: string; onDone: (ok: boolean
             {error && <p className="error">{error}</p>}
             <div className="dialog-actions">
               <button type="button" className="link lock-forgot" onClick={() => (setForgot(false), setError(''))}>
-                ← Use PIN
+                <ArrowLeft /> Use PIN
               </button>
               <button className="primary" disabled={busy || !password}>
                 {busy ? 'Checking…' : 'Remove lock'}
@@ -158,7 +159,7 @@ export function LockDialog({ book, onClose, onChanged }: { book: Book; onClose: 
   return (
     <div className="scrim" onClick={onClose}>
       <form className="dialog lock-dialog" onClick={(e) => e.stopPropagation()} onSubmit={save}>
-        <div className="lock-icon">{locked ? '🔒' : '🔓'}</div>
+        <div className="lock-icon">{locked ? <LockKeyhole /> : <LockOpen />}</div>
         <h3>{locked ? 'Book lock' : 'Lock this book'}</h3>
         <p className="hint">
           {locked
@@ -183,7 +184,7 @@ export function LockDialog({ book, onClose, onChanged }: { book: Book; onClose: 
         </div>
         {locked && (
           <button type="button" className="lock-now" onClick={lockNow}>
-            🔒 Lock now and go to the shelf
+            <Lock /> Lock now and go to the shelf
           </button>
         )}
       </form>

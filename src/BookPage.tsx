@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { db, uid, wordCount, assetUrl, type Book, type Chapter, type ChapterStatus, type Template } from './db'
 import { go } from './App'
+import { ArrowLeft, BookOpen, CalendarDays, ChevronDown, Clock, Download, EyeOff, FileText, GitBranch, Globe, GripVertical, LayoutTemplate, Lightbulb, Link2, Lock, LockOpen, PenLine, Plus, Trash2, Users } from 'lucide-react'
+import Cover, { KindIcon } from './Cover'
 import { LockDialog } from './Lock'
 import { TemplatePicker, allTemplates, fillTemplate } from './Templates'
 import { printKey, type PrintSize } from './Print'
@@ -98,41 +100,95 @@ export default function BookPage({ bookId }: { bookId: string }) {
     await Promise.all(renumbered.map((c) => db.putChapter(c)))
   }
 
+  const lastWritten = chapters.reduce((n, c) => Math.max(n, c.updatedAt ?? 0), 0)
+  const unit = journal ? (chapters.length === 1 ? 'entry' : 'entries') : chapters.length === 1 ? 'chapter' : 'chapters'
+
   return (
-    <div className="paper page-enter">
-      <nav className="topbar">
-        <button className="link" onClick={() => go('/')}>
-          ← My shelf
-        </button>
-        <span className="topbar-right">
-          {chapters.length > 0 && (
-            <button className="link" onClick={() => go(`/read/${list[journal ? list.length - 1 : 0].id}`)}>
-              Read from start
-            </button>
+    <div className="book-page page-enter">
+      <button className="crumb" onClick={() => go('/')}>
+        <ArrowLeft /> My shelf
+      </button>
+
+      <header className="bp-hero">
+        <Cover book={book} src={book.coverAssetId ? assetUrl(book.coverAssetId) : undefined} className="bp-cover" badges={false} />
+        <div className="bp-info">
+          <p className="eyebrow bp-kind">
+            <KindIcon kind={book.kind} /> {journal ? 'Journal' : 'Novel'}
+            {book.finished && <span className="bp-done">Finished</span>}
+          </p>
+          <h1>{book.title || 'Untitled'}</h1>
+          <div className="bp-stats">
+            <span>
+              <FileText /> <b>{chapters.length}</b> {unit}
+            </span>
+            <span>
+              <PenLine /> <b>{words.toLocaleString()}</b> words
+            </span>
+            {published > 0 && (
+              <span>
+                <Globe /> <b>{published}</b> published
+              </span>
+            )}
+            {lastWritten > 0 && (
+              <span>
+                <Clock /> {fmtDate(lastWritten)}
+              </span>
+            )}
+          </div>
+
+          {book.locked ? (
+            <p className="bp-note">
+              <Lock /> Locked with a PIN and private. It locks again after 30 minutes away.
+            </p>
+          ) : (
+            <div className="bp-vis">
+              <div className="seg small-seg">
+                {(['private', 'public'] as const).map((v) => (
+                  <button key={v} className={(book.visibility ?? 'private') === v ? 'on' : ''} onClick={() => setVisibility(v)}>
+                    {v === 'private' ? <Lock /> : <Globe />}
+                    {v === 'private' ? 'Private' : 'Public'}
+                  </button>
+                ))}
+              </div>
+              <span className="muted small">
+                {book.visibility === 'public'
+                  ? `Members see the ${published} published ${published === 1 ? 'chapter' : 'chapters'} in the Library.`
+                  : 'Only you can see this book.'}
+              </span>
+            </div>
           )}
-          <button className="link" onClick={() => go(`/cast/${bookId}`)}>
-            {journal ? 'People' : 'Cast'}
-          </button>
-          {ideaCount > 0 && (
-            <button className="link" onClick={() => go(`/inbox/${bookId}`)}>
-              Ideas · {ideaCount}
+
+          <div className="bp-actions">
+            {chapters.length > 0 && (
+              <button onClick={() => go(`/read/${list[journal ? list.length - 1 : 0].id}`)}>
+                <BookOpen /> Read
+              </button>
+            )}
+            <button onClick={() => go(`/cast/${bookId}`)}>
+              <Users /> {journal ? 'People' : 'Cast'}
             </button>
-          )}
-          {chapters.length > 0 && (
-            <button className="link" onClick={() => setExporting(true)}>
-              Export
+            {ideaCount > 0 && (
+              <button onClick={() => go(`/inbox/${bookId}`)}>
+                <Lightbulb /> Ideas <span className="count">{ideaCount}</span>
+              </button>
+            )}
+            {chapters.length > 0 && (
+              <button onClick={() => setExporting(true)}>
+                <Download /> Export
+              </button>
+            )}
+            <button className={book.locked ? 'on' : ''} onClick={() => setLockOpen(true)}>
+              {book.locked ? <Lock /> : <LockOpen />} {book.locked ? 'Locked' : 'Lock'}
             </button>
-          )}
-          <button className="link" onClick={() => setLockOpen(true)}>
-            {book.locked ? '🔒 Locked' : 'Lock'}
-          </button>
-          {!book.locked && (
-            <button className="link" onClick={() => setShareOpen(!shareOpen)}>
-              {book.shareToken ? 'Shared ●' : 'Share'}
-            </button>
-          )}
-        </span>
-      </nav>
+            {!book.locked && (
+              <button className={book.shareToken || shareOpen ? 'on' : ''} onClick={() => setShareOpen(!shareOpen)}>
+                <Link2 /> {book.shareToken ? 'Shared' : 'Share'}
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
       {exporting && <ExportDialog book={book} chapters={list} onClose={() => setExporting(false)} />}
       {lockOpen && (
         <LockDialog
@@ -147,47 +203,17 @@ export default function BookPage({ bookId }: { bookId: string }) {
       )}
       {shareOpen && !book.locked && <SharePanel book={book} onChange={setBook} />}
 
-      <header className="book-head">
-        <div className="mini-cover" style={{ '--c': book.color } as React.CSSProperties}>
-          {book.coverAssetId ? <img src={assetUrl(book.coverAssetId)} alt="" /> : <span>{book.title}</span>}
+      <div className="bp-list-head">
+        <h2>{journal ? 'Entries' : 'Chapters'}</h2>
+        <div className="add-wrap">
+          <button className="primary-btn add-row" onClick={() => add()}>
+            <Plus /> {journal ? "Today's entry" : 'New chapter'}
+            {!defTemplate.id.startsWith('blank') && <span className="add-tpl">· {defTemplate.name}</span>}
+          </button>
+          <button className="ghost-btn add-pick" onClick={() => setPicking(true)} title="Choose a template">
+            <LayoutTemplate /> Templates <ChevronDown />
+          </button>
         </div>
-        <div>
-          <p className="eyebrow">{journal ? 'Journal' : 'Novel'}</p>
-          <h1>{book.title || 'Untitled'}</h1>
-          <p className="muted">
-            {chapters.length} {journal ? (chapters.length === 1 ? 'entry' : 'entries') : chapters.length === 1 ? 'chapter' : 'chapters'} · {words.toLocaleString()} words
-          </p>
-          {book.locked ? (
-            <div className="visibility">
-              <span className="muted small">🔒 Locked with a PIN · private. It locks again after 30 minutes away.</span>
-            </div>
-          ) : (
-          <div className="visibility">
-            <div className="seg small-seg">
-              {(['private', 'public'] as const).map((v) => (
-                <button key={v} className={(book.visibility ?? 'private') === v ? 'on' : ''} onClick={() => setVisibility(v)}>
-                  {v === 'private' ? '🔒 Private' : '🌐 Public'}
-                </button>
-              ))}
-            </div>
-            <span className="muted small">
-              {book.visibility === 'public'
-                ? `Members see the ${published} published ${published === 1 ? 'chapter' : 'chapters'} in the Library.`
-                : 'Only you can see this book.'}
-            </span>
-          </div>
-          )}
-        </div>
-      </header>
-
-      <div className="add-wrap">
-        <button className="add-row" onClick={() => add()}>
-          + {journal ? "Today's entry" : 'New chapter'}
-          {!defTemplate.id.startsWith('blank') && <span className="add-tpl"> · {defTemplate.name}</span>}
-        </button>
-        <button className="add-pick" onClick={() => setPicking(true)} title="Choose a template">
-          Templates ▾
-        </button>
       </div>
       {picking && (
         <TemplatePicker
@@ -202,6 +228,13 @@ export default function BookPage({ bookId }: { bookId: string }) {
         />
       )}
 
+      {list.length === 0 && (
+        <div className="bp-empty">
+          <img src="clay/pencils.webp" alt="" />
+          <p>{journal ? 'No entries yet. Write about today.' : 'No chapters yet. Start the first one.'}</p>
+        </div>
+      )}
+
       <ol className="chapters">
         {list.map((c, i) => (
           <li
@@ -213,19 +246,26 @@ export default function BookPage({ bookId }: { bookId: string }) {
             onDragEnd={() => setDragId(null)}
             className={dragId === c.id ? 'dragging' : ''}
           >
-            {!journal && <span className="handle" title="Drag to reorder">⋮⋮</span>}
+            {!journal && (
+              <span className="handle" title="Drag to reorder">
+                <GripVertical />
+              </span>
+            )}
             <button className="chapter-main" onClick={() => go(`/write/${c.id}`)}>
-              <span className="ch-num">{journal ? '' : `${i + 1}.`}</span>
+              <span className="ch-num">{journal ? <CalendarDays /> : i + 1}</span>
               <span className="ch-body">
                 <strong>
                   {c.title || 'Untitled'}
                   {!!c.versions && (
                     <span className="ch-versions" title={`${c.versions + 1} versions — writing in “${c.versionName || 'Main version'}”`}>
-                      ⑂ {c.versions + 1}
+                      <GitBranch /> {c.versions + 1}
                     </span>
                   )}
                 </strong>
-                <span className="muted">{excerpt(c) || 'Empty'}</span>
+                <span className="ch-excerpt">{excerpt(c) || 'Empty'}</span>
+                <span className="ch-sub">
+                  {fmtDate(c.date)} · {wordCount(c.blocks).toLocaleString()} words
+                </span>
               </span>
             </button>
             <div className="ch-meta">
@@ -234,16 +274,16 @@ export default function BookPage({ bookId }: { bookId: string }) {
                 onClick={() => setPublished(c, !c.published)}
                 title={c.published ? 'Published: readers can see this' : 'Not published: only you can see this'}
               >
-                {c.published ? 'Published' : 'Publish'}
+                {c.published ? <Globe /> : <EyeOff />}
+                <span>{c.published ? 'Published' : 'Publish'}</span>
               </button>
-              <select value={c.status} onChange={(e) => setStatus(c, e.target.value as ChapterStatus)} className={`status s-${c.status}`}>
+              <select value={c.status || 'draft'} onChange={(e) => setStatus(c, e.target.value as ChapterStatus)} className={`status s-${c.status || 'draft'}`}>
                 {STATUSES.map((s) => (
                   <option key={s}>{s}</option>
                 ))}
               </select>
-              <span className="muted small">{fmtDate(c.date)}</span>
-              <button className="icon" onClick={() => remove(c)} title="Delete">
-                ×
+              <button className="icon ch-del" onClick={() => remove(c)} title="Delete">
+                <Trash2 />
               </button>
             </div>
           </li>

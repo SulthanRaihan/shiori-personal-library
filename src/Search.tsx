@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Search as SearchIcon } from 'lucide-react'
 import { db, type SearchHit } from './db'
 import { go } from './App'
 import { fmtDate } from './BookPage'
@@ -39,7 +40,7 @@ export default function Search({ onClose }: { onClose: () => void }) {
       <div className="search" onClick={(e) => e.stopPropagation()}>
         <div className="search-bar">
           <span className="search-icon" aria-hidden>
-            ⌕
+            <SearchIcon />
           </span>
           <input autoFocus placeholder="Search your books and writing…" value={q} onChange={(e) => setQ(e.target.value)} />
           <button className="link" onClick={onClose}>

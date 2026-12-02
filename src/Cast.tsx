@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ArrowLeft, ArrowRight, Plus } from 'lucide-react'
 import { db, uid, assetUrl, IMAGE_TYPES, type Book, type Block, type Card, type CardType, type Chapter } from './db'
 import { go } from './App'
 
@@ -69,11 +70,11 @@ export default function CastPage({ bookId, openId }: { bookId: string; openId?: 
   return (
     <div className="paper page-enter">
       <nav className="topbar">
-        <button className="link" onClick={() => go(`/book/${bookId}`)}>
-          ← {book.title || 'Untitled'}
+        <button className="crumb" onClick={() => go(`/book/${bookId}`)}>
+          <ArrowLeft /> {book.title || 'Untitled'}
         </button>
         <button className="primary-btn" onClick={newCard}>
-          + New card
+          <Plus /> New card
         </button>
       </nav>
       <div className="cast">
@@ -293,7 +294,7 @@ export function CastDrawer({ chapter, onClose }: { chapter: Chapter; onClose: ()
           {c.aliases.length > 0 && <p className="muted small">Also: {c.aliases.join(', ')}</p>}
           {c.notes ? <p className="cast-notes">{c.notes}</p> : <p className="muted small">No notes yet.</p>}
           <button className="link" onClick={() => go(`/cast/${chapter.bookId}/${c.id}`)}>
-            Edit card →
+            Edit card <ArrowRight />
           </button>
         </div>
       )}
@@ -313,7 +314,7 @@ export function CastDrawer({ chapter, onClose }: { chapter: Chapter; onClose: ()
           <>
             <p className="drawer-empty">No cards for this book yet.</p>
             <button className="link" onClick={() => go(`/cast/${chapter.bookId}`)}>
-              Create cards →
+              Create cards <ArrowRight />
             </button>
           </>
         ) : (
@@ -326,7 +327,7 @@ export function CastDrawer({ chapter, onClose }: { chapter: Chapter; onClose: ()
             </p>
             <ul className="drawer-list">{rest.map(item)}</ul>
             <button className="link cast-all" onClick={() => go(`/cast/${chapter.bookId}`)}>
-              Open all cards →
+              Open all cards <ArrowRight />
             </button>
           </>
         )}

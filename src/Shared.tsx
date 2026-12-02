@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ArrowLeft, ArrowRight, BookCheck, Heart } from 'lucide-react'
 import { db, assetUrl, type PublicBook, type Chapter } from './db'
 import { go, useMe } from './App'
 import { ChapterBody } from './Reader'
@@ -49,16 +50,18 @@ export function MemberBook({ bookId, chapterId }: { bookId: string; chapterId: s
       chapterId={chapterId}
       base={`/r/${bookId}`}
       bookId={bookId}
-      back={['← Library', '/library']}
+      back={['Library', '/library']}
       extra={
         data && (
           <div className="book-actions">
             {!own && (
               <button className={`like ${data.book.liked ? 'on' : ''}`} onClick={toggleLike} aria-pressed={data.book.liked}>
-                {data.book.liked ? '♥' : '♡'} {data.book.likes}
+                <Heart fill={data.book.liked ? 'currentColor' : 'none'} /> {data.book.likes}
               </button>
             )}
-            {own && <span className="muted small">♥ {data.book.likes} · this is your book</span>}
+            {own && <span className="muted small like-own">
+                <Heart /> {data.book.likes} · this is your book
+              </span>}
             {me.isAdmin && !own && (
               <button className="link danger-link" onClick={hide} disabled={hidden}>
                 {hidden ? 'Hidden from library' : 'Hide from library'}
@@ -106,7 +109,9 @@ function BookView({
   if (!ch)
     return (
       <div className="paper page-enter">
-        <nav className="topbar">{back ? <a className="link" href={`#${back[1]}`}>{back[0]}</a> : <span />}</nav>
+        <nav className="topbar">{back ? <a className="crumb" href={`#${back[1]}`}>
+              <ArrowLeft /> {back[0]}
+            </a> : <span />}</nav>
         <header className="book-head">
           <div className="mini-cover" style={{ '--c': book.color } as React.CSSProperties}>
             {book.coverAssetId ? (
@@ -156,7 +161,7 @@ function BookView({
     <div className="paper reader page-enter">
       <nav className="topbar">
         <a className="link" href={`#${base}`}>
-          ← {book.title}
+          <ArrowLeft /> {book.title}
         </a>
         <span className="muted small">
           {i + 1} / {chapters.length}
@@ -171,17 +176,19 @@ function BookView({
       <footer className="read-nav">
         {prev ? (
           <a className="link" href={`#${base}/${prev.id}`}>
-            ← {prev.title || 'Previous'}
+            <ArrowLeft /> {prev.title || 'Previous'}
           </a>
         ) : (
           <span />
         )}
         {next ? (
           <a className="link" href={`#${base}/${next.id}`}>
-            {next.title || 'Next'} →
+            {next.title || 'Next'} <ArrowRight />
           </a>
         ) : (
-          <span className="muted small">The end ✻</span>
+          <span className="read-end">
+            <BookCheck /> The end
+          </span>
         )}
       </footer>
     </div>

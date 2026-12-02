@@ -486,9 +486,43 @@ export function createApp(opts: Options) {
   })
 
   // ── rak sendiri ──
-  api.get('/books', (c) =>
-    c.json((db.prepare('SELECT id, owner_id, data, visibility, hidden, share_token FROM books WHERE owner_id = ?').all(me(c).id) as BookRow[]).map((r) => withLock(c, ownBook(r)))),
-  )
+  // + kapan terakhir menulis & jumlah bab (untuk urutan rak "Lanjut menulis")
+  api.get('/books', (c) => {
+    const rows = db
+      .prepare(
+        `SELECT b.id, b.owner_id, b.data, b.visibility, b.hidden, b.share_token,
+           (SELECT max(json_extract(c.data, '$.updatedAt')) FROM chapters c WHERE c.book_id = b.id) last_written,
+           (SELECT count(*) FROM chapters c WHERE c.book_id = b.id) n
+         FROM books b WHERE b.owner_id = ?`,
+      )
+      .all(me(c).id) as (BookRow & { last_written: number | null; n: number })[]
+    return c.json(rows.map((r) => ({ ...withLock(c, ownBook(r)), lastWrittenAt: r.last_written ?? null, chapterCount: r.n })))
+  })
+  // bab yang terakhir ditulis (kartu "Lanjut menulis"); buku terkunci yang belum dibuka dilewati
+  api.get('/recent', (c) => {
+    const rows = db
+      .prepare(
+        `SELECT c.data, b.id book_id FROM chapters c JOIN books b ON b.id = c.book_id
+         WHERE b.owner_id = ? ORDER BY json_extract(c.data, '$.updatedAt') DESC LIMIT 20`,
+      )
+      .all(me(c).id) as { data: string; book_id: string }[]
+    for (const r of rows) {
+      if (!isOpen(c, r.book_id, false)) continue
+      const ch = JSON.parse(r.data)
+      const b = JSON.parse(bookRow(r.book_id)!.data)
+      return c.json({
+        chapterId: ch.id,
+        chapterTitle: ch.title ?? '',
+        updatedAt: ch.updatedAt ?? 0,
+        bookId: r.book_id,
+        bookTitle: b.title ?? '',
+        kind: b.kind,
+        color: b.color,
+        coverAssetId: b.coverAssetId ?? null,
+      })
+    }
+    return c.json(null)
+  })
   api.get('/books/:id', (c) => {
     const r = bookRow(c.req.param('id'))
     return r && r.owner_id === me(c).id ? c.json(withLock(c, ownBook(r))) : c.json(null, 404)
@@ -496,7 +530,7 @@ export function createApp(opts: Options) {
   api.put('/books/:id', async (c) => {
     const id = c.req.param('id')
     const body = await c.req.json()
-    const { shareToken: _s, visibility, hidden: _h, id: bodyId, locked: _l, unlocked: _u, ...data } = body
+    const { shareToken: _s, visibility, hidden: _h, id: bodyId, locked: _l, unlocked: _u, lastWrittenAt: _w, chapterCount: _n, ...data } = body
     if (!isId(id) || bodyId !== id) return c.json({ error: 'Bad id' }, 400)
     const vis = visibility === 'public' && !lockHash(id) ? 'public' : 'private' // buku terkunci selalu privat
     const existing = bookRow(id)

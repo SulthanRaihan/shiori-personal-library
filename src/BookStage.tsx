@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, Globe, Heart, Lock, LockKeyhole } from 'lucide-react'
 import { db, wordCount, type BookKind, type Chapter } from './db'
 import { go } from './App'
 import { requestUnlock } from './Lock'
 import { fmtDate } from './BookPage'
+import Cover from './Cover'
 
 export type StageBook = {
   id: string
@@ -37,6 +39,7 @@ export default function BookStage({
   book,
   coverUrl,
   from,
+  shape = 'spine',
   num,
   mine,
   onClose,
@@ -47,6 +50,7 @@ export default function BookStage({
   book: StageBook
   coverUrl?: string
   from: DOMRect
+  shape?: 'spine' | 'cover'
   num: number
   mine: boolean
   onClose: () => void
@@ -118,10 +122,15 @@ export default function BookStage({
   const k = Math.max(1, Math.min(1.45, (vw * 0.7) / W, (vh * 0.72) / H)) // cover sedikit diperbesar di layar kecil
 
   // Titik putar ada di punggung buku; posisi awal = punggung di rak
-  const tx = from.left + from.width / 2 - (vw / 2 - W / 2)
+  // dari rak sampul (tampilan Display): mulai dari sampulnya, menghadap depan
+  const fromCover = shape === 'cover'
+  const tx = fromCover ? from.left - (vw / 2 - W / 2) : from.left + from.width / 2 - (vw / 2 - W / 2)
   const ty = from.top + from.height / 2 - vh / 2
+  const sc = from.height / H
   const transform = {
-    start: `translate3d(${tx}px, ${ty}px, 0) rotateY(90deg) scale3d(${from.height / H}, ${from.height / H}, ${from.width / D})`,
+    start: fromCover
+      ? `translate3d(${tx}px, ${ty}px, 0) rotateY(0deg) scale3d(${sc}, ${sc}, ${sc})`
+      : `translate3d(${tx}px, ${ty}px, 0) rotateY(90deg) scale3d(${sc}, ${sc}, ${from.width / D})`,
     cover: `translate3d(${(-W / 2) * (k - 1)}px, 0, 0) rotateY(-14deg) scale3d(${k}, ${k}, 1)`,
     open: `translate3d(${W / 2}px, 0, 0) rotateY(0deg) scale3d(1, 1, 1)`,
     leave: `translate3d(${W / 2}px, 0, 160px) rotateY(0deg) scale3d(1, 1, 1)`,
@@ -137,7 +146,7 @@ export default function BookStage({
     <div className={`stage ${phase} ${closing ? 'closing' : ''} ${landing ? 'landing' : ''}`}>
       <div className="stage-scrim" onClick={close} />
       <button className="stage-back" onClick={close}>
-        Back
+        <ArrowLeft /> Back
       </button>
 
       <div
@@ -155,7 +164,7 @@ export default function BookStage({
           <p className="pg-eyebrow">Contents</p>
           {closedBook ? (
             <div className="pg-locked">
-              <span>🔒</span>
+              <LockKeyhole />
               <p>This book is locked.</p>
               <button onClick={unlock} tabIndex={isOpen ? 0 : -1}>
                 Enter PIN
@@ -183,14 +192,7 @@ export default function BookStage({
         {/* cover: depan = sampul, belakang = halaman kiri */}
         <div className="b-cover" style={{ transform: isOpen ? 'rotateY(-180deg)' : 'rotateY(0deg)' }}>
           <button className={`face front ${coverUrl ? 'has-img' : ''}`} onClick={() => phase === 'cover' && setPhase('open')} aria-label={`Open ${book.title}`} tabIndex={phase === 'cover' ? 0 : -1}>
-            {coverUrl && <img className="cv-img" src={coverUrl} alt="" draggable={false} />}
-            <span className="cv-frame">
-              <span className="cv-kind">{journal ? 'Journal' : 'Novel'}</span>
-              <span className="cv-title">{book.title || 'Untitled'}</span>
-              <span className="cv-rule" />
-              <span className="cv-author">{book.author ? `@${book.author}` : 'Shiori 栞'}</span>
-            </span>
-            {book.finished && <span className="cv-ribbon" />}
+            <Cover book={book} src={coverUrl} className="stage-cover" badges={false} />
           </button>
 
           <div className="face inside">
@@ -200,11 +202,33 @@ export default function BookStage({
             </div>
             <h2 className="pg-title">{book.title || 'Untitled'}</h2>
             <p className="pg-meta">
-              {closedBook ? '🔒 Locked' : chapters ? `${count} ${unit}` : '…'}
+              {closedBook ? (
+                <>
+                  <Lock /> Locked
+                </>
+              ) : chapters ? (
+                `${count} ${unit}`
+              ) : (
+                '…'
+              )}
               {mine && chapters ? ` · ${words.toLocaleString()} words` : ''}
             </p>
             <p className="pg-meta">
-              {mine ? (book.visibility === 'public' ? 'Public' : 'Private') : <>by @{book.author} · ♥ {book.likes ?? 0}</>}
+              {mine ? (
+                book.visibility === 'public' ? (
+                  <>
+                    <Globe /> Public
+                  </>
+                ) : (
+                  <>
+                    <Lock /> Private
+                  </>
+                )
+              ) : (
+                <>
+                  by @{book.author} · <Heart /> {book.likes ?? 0}
+                </>
+              )}
               {book.finished ? ' · finished' : ''}
             </p>
             {mine && book.tags && book.tags.length > 0 && <p className="pg-tags">{book.tags.map((t) => `#${t}`).join('  ')}</p>}

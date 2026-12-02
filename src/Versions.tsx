@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
 import { db, wordCount, type Block, type Branch, type Chapter } from './db'
 import { diffWords, plainText } from './diff'
 
@@ -240,7 +241,7 @@ function Compare({
     <div className="cmp" onClick={(e) => e.stopPropagation()}>
       <div className="cmp-bar">
         <button className="link" onClick={onClose}>
-          ← Back
+          <ArrowLeft /> Back
         </button>
         <span className="muted small">{d.same ? 'These two versions are the same.' : 'Highlighted words are only in that version.'}</span>
         <button className="primary-btn" disabled={busy} onClick={onUse}>

@@ -19,7 +19,10 @@ export type Book = {
   templateId?: string | null // template bawaan untuk entri/bab baru
   locked?: boolean // dikunci dengan PIN
   unlocked?: boolean // sudah dibuka di browser ini
+  lastWrittenAt?: number | null // hanya dari daftar buku
+  chapterCount?: number // hanya dari daftar buku
 }
+export type Recent = { chapterId: string; chapterTitle: string; updatedAt: number; bookId: string; bookTitle: string; kind: BookKind; color: string; coverAssetId: string | null }
 
 export type Snapshot = { id: string; createdAt: number; name: string; reason: 'manual' | 'beforeRestore' | 'beforeRevise'; title: string; blocks: Block[] }
 export type Scrap = { id: string; createdAt: number; blocks: Block[]; source: string }
@@ -114,7 +117,8 @@ async function post(path: string, method: string, body: unknown) {
 
 export const uid = () => crypto.randomUUID()
 
-export const SPINE_COLORS = ['#e9b98a', '#f1d9a8', '#e8a98f', '#f3e4c2', '#c9d4b6', '#f0cf7a', '#d9dde3', '#efc9a0', '#b9c7e8', '#f2b6c6']
+// pastel dari ikon Shiori: periwinkle, pink, kuning mentega, mint, lilac, peach…
+export const SPINE_COLORS = ['#8f9cf0', '#f5a3c0', '#f7d27a', '#9fdcc0', '#c6b3f3', '#f9bf98', '#9ed2f2', '#f4e3c6', '#f39a8e', '#c3dba6', '#ffc9d9', '#b9c3f7']
 
 export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif']
 
@@ -140,6 +144,7 @@ export const db = {
 
   books: () => call<Book[]>('books').then((b) => b.sort((a, c) => a.createdAt - c.createdAt)),
   book: (id: string) => call<Book | undefined>(`books/${id}`),
+  recent: () => call<Recent | null>('recent'),
   putBook: (b: Book) => call(`books/${b.id}`, send('PUT', { ...b, updatedAt: Date.now() })),
   deleteBook: (id: string) => call(`books/${id}`, { method: 'DELETE' }),
   share: (id: string) => call<{ shareToken: string }>(`books/${id}/share`, { method: 'POST' }),

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Lightbulb } from 'lucide-react'
 import { db, uid, type Block, type Book, type Idea } from './db'
 import { go } from './App'
 import { fmtDate } from './BookPage'
@@ -96,7 +97,7 @@ export function QuickIdea({ bookId, chapterId }: { bookId?: string; chapterId?: 
     <>
       {!open && (
         <button className="idea-fab" onClick={start} title="Quick idea (I)" aria-label="Quick idea">
-          ✎
+          <Lightbulb />
         </button>
       )}
       {open && (
@@ -125,7 +126,9 @@ export function QuickIdea({ bookId, chapterId }: { bookId?: string; chapterId?: 
               Save
             </button>
           </div>
-          <p className="idea-pop-hint">⌘↵ to save · Esc to close</p>
+          <p className="idea-pop-hint">
+            <kbd>⌘</kbd> <kbd>Enter</kbd> to save · <kbd>Esc</kbd> to close
+          </p>
         </div>
       )}
       {toastEl}
@@ -216,9 +219,7 @@ export default function Inbox({ filter }: { filter: string }) {
   return (
     <div className="paper page-enter">
       <nav className="topbar">
-        <button className="link" onClick={() => go('/')}>
-          ← My shelf
-        </button>
+        <span />
         <span className="muted small">Press I anywhere to catch an idea</span>
       </nav>
       <div className="narrow inbox">
@@ -249,7 +250,12 @@ export default function Inbox({ filter }: { filter: string }) {
           ))}
         </div>
 
-        {ideas && shown.length === 0 && <p className="muted center idea-empty">{ideas.length ? 'Nothing here.' : 'No ideas yet. They land here when you press I.'}</p>}
+        {ideas && shown.length === 0 && (
+          <div className="idea-empty">
+            <img src="clay/plant.webp" alt="" />
+            <p className="muted">{ideas.length ? 'Nothing here.' : 'No ideas yet. They land here when you press I.'}</p>
+          </div>
+        )}
         <ul className="idea-list">
           {shown.map((i) => (
             <IdeaCard
