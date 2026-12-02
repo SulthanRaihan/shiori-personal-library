@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { db, type PublicBook, type Chapter } from './db'
+import { db, assetUrl, type PublicBook, type Chapter } from './db'
 import { go, useMe } from './App'
 import { ChapterBody } from './Reader'
 import { excerpt, fmtDate } from './BookPage'
@@ -109,7 +109,11 @@ function BookView({
         <nav className="topbar">{back ? <a className="link" href={`#${back[1]}`}>{back[0]}</a> : <span />}</nav>
         <header className="book-head">
           <div className="mini-cover" style={{ '--c': book.color } as React.CSSProperties}>
-            <span>{book.title}</span>
+            {book.coverAssetId ? (
+              <img src={imgBase ? `${imgBase}/${book.coverAssetId}` : assetUrl(book.coverAssetId, bookId)} alt="" />
+            ) : (
+              <span>{book.title}</span>
+            )}
           </div>
           <div>
             <p className="eyebrow">

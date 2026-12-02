@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { db, uid, SPINE_COLORS, type Book, type BookKind, type PublicBook } from './db'
+import { db, uid, assetUrl, IMAGE_TYPES, SPINE_COLORS, type Book, type BookKind, type PublicBook } from './db'
 import { go, useMe } from './App'
 import BookStage from './BookStage'
 
@@ -144,6 +144,7 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
         <BookStage
           key={stage.id}
           book={staged}
+          coverUrl={staged.coverAssetId ? assetUrl(staged.coverAssetId, mine ? undefined : staged.id) : undefined}
           from={stage.from}
           num={stage.num}
           mine={mine}
@@ -173,19 +174,52 @@ function BookDialog({ book, onClose, onSaved }: { book?: Book; onClose: () => vo
   const [kind, setKind] = useState<BookKind>(book?.kind ?? 'journal')
   const [color, setColor] = useState(book?.color ?? SPINE_COLORS[Math.floor(Math.random() * SPINE_COLORS.length)])
   const [finished, setFinished] = useState(book?.finished ?? false)
+  // cover: gambar langsung diupload saat dipilih; kalau dialog dibatalkan, gambar baru itu dihapus lagi
+  const [cover, setCover] = useState<string | null>(book?.coverAssetId ?? null)
+  const [preview, setPreview] = useState<string | null>(book?.coverAssetId ? assetUrl(book.coverAssetId) : null)
+  const [uploading, setUploading] = useState(false)
+  const [coverError, setCoverError] = useState('')
+  const fresh = cover && cover !== book?.coverAssetId ? cover : null
+
+  async function pickCover(file?: File) {
+    if (!file) return
+    setCoverError('')
+    if (!IMAGE_TYPES.includes(file.type)) return setCoverError('Use a JPG, PNG, WebP, GIF, HEIC or AVIF image')
+    setUploading(true)
+    const id = uid()
+    try {
+      await db.putAsset(id, file)
+      if (fresh) db.deleteAsset(fresh)
+      setCover(id)
+      setPreview(URL.createObjectURL(file))
+    } catch (err) {
+      setCoverError(err instanceof Error && err.message.includes('413') ? 'Not enough storage left' : 'Could not upload the image')
+    }
+    setUploading(false)
+  }
+  function removeCover() {
+    if (fresh) db.deleteAsset(fresh)
+    setCover(null)
+    setPreview(null)
+  }
+  function cancel() {
+    if (fresh) db.deleteAsset(fresh)
+    onClose()
+  }
 
   async function save(e: React.FormEvent) {
     e.preventDefault()
+    if (uploading) return
     const now = Date.now()
     const b: Book = book
-      ? { ...book, title: title.trim(), kind, color, finished }
-      : { id: uid(), title: title.trim(), kind, color, finished: false, createdAt: now, updatedAt: now, visibility: 'private' }
+      ? { ...book, title: title.trim(), kind, color, finished, coverAssetId: cover }
+      : { id: uid(), title: title.trim(), kind, color, finished: false, createdAt: now, updatedAt: now, visibility: 'private', coverAssetId: cover }
     await db.putBook(b)
     onSaved(b)
   }
 
   return (
-    <div className="scrim" onClick={(e) => (e.stopPropagation(), onClose())}>
+    <div className="scrim" onClick={(e) => (e.stopPropagation(), cancel())}>
       <form className="dialog" onClick={(e) => e.stopPropagation()} onSubmit={save}>
         <h3>{book ? 'Edit book' : 'New book'}</h3>
         <input autoFocus placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} required />
@@ -195,6 +229,23 @@ function BookDialog({ book, onClose, onSaved }: { book?: Book; onClose: () => vo
               {k === 'journal' ? 'Journal' : 'Novel'}
             </button>
           ))}
+        </div>
+        <div className="cover-pick">
+          <div className="cover-thumb" style={{ '--c': color } as React.CSSProperties}>
+            {preview ? <img src={preview} alt="" /> : <span>{title || 'Title'}</span>}
+          </div>
+          <div className="cover-pick-actions">
+            <label className={`ghost-btn ${uploading ? 'busy' : ''}`}>
+              {uploading ? 'Uploading…' : preview ? 'Change cover' : 'Cover image'}
+              <input type="file" accept={IMAGE_TYPES.join(',')} hidden disabled={uploading} onChange={(e) => pickCover(e.target.files?.[0])} />
+            </label>
+            {preview && !uploading && (
+              <button type="button" className="link" onClick={removeCover}>
+                Remove
+              </button>
+            )}
+            <p className="hint">{coverError ? <span className="error">{coverError}</span> : 'Optional. Your drawing or a photo, portrait works best.'}</p>
+          </div>
         </div>
         <div className="swatches">
           {SPINE_COLORS.map((c) => (
@@ -207,10 +258,12 @@ function BookDialog({ book, onClose, onSaved }: { book?: Book; onClose: () => vo
           </label>
         )}
         <div className="dialog-actions">
-          <button type="button" onClick={onClose}>
+          <button type="button" onClick={cancel}>
             Cancel
           </button>
-          <button className="primary">{book ? 'Save' : 'Create'}</button>
+          <button className="primary" disabled={uploading}>
+            {book ? 'Save' : 'Create'}
+          </button>
         </div>
       </form>
     </div>

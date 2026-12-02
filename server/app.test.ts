@@ -179,6 +179,37 @@ test('share links show only published chapters', async () => {
   assert.equal((await bob('GET', 'library')).json.some((x: any) => x.title === 'Shared'), false) // link ≠ publik
 })
 
+test('cover images: own images only, visible with the book, replaced covers are deleted', async () => {
+  const b = book('Covered', 'public')
+  const cover = randomUUID()
+  assert.equal((await alice('PUT', `assets/${cover}`, new Uint8Array(10), 'image/png')).status, 200)
+  await alice('PUT', `books/${b.id}`, { ...b, coverAssetId: cover })
+  const ch = chapter(b.id, true)
+  await alice('PUT', `chapters/${ch.id}`, ch)
+  assert.equal((await alice('GET', `books/${b.id}`)).json.coverAssetId, cover)
+  // anggota lain melihat cover lewat buku publiknya
+  assert.equal((await bob('GET', 'library')).json.find((x: any) => x.id === b.id).coverAssetId, cover)
+  assert.equal((await bob('GET', `assets/${cover}?book=${b.id}`)).status, 200)
+  // dan lewat link berbagi
+  const token = (await alice('POST', `books/${b.id}/share`)).json.shareToken
+  assert.equal((await stranger('GET', `share/${token}`)).json.book.coverAssetId, cover)
+  assert.equal((await stranger('GET', `share/${token}/assets/${cover}`)).status, 200)
+
+  // bob tidak bisa memakai gambar alice sebagai cover bukunya untuk membocorkannya
+  const bb = book('Thief', 'public')
+  await bob('PUT', `books/${bb.id}`, { ...bb, coverAssetId: cover })
+  assert.equal((await bob('GET', `books/${bb.id}`)).json.coverAssetId, undefined)
+
+  // cover diganti: yang lama dihapus
+  const next = randomUUID()
+  await alice('PUT', `assets/${next}`, new Uint8Array(10), 'image/png')
+  await alice('PUT', `books/${b.id}`, { ...b, coverAssetId: next })
+  assert.equal((await alice('GET', `assets/${cover}`)).status, 404)
+  // buku dihapus: cover ikut terhapus
+  await alice('DELETE', `books/${b.id}`)
+  assert.equal((await alice('GET', `assets/${next}`)).status, 404)
+})
+
 test('log out everywhere, password change, disabled accounts', async () => {
   const alice2 = client()
   await alice2('POST', 'login', { username: 'alice', password: 'alice-pass-1' })

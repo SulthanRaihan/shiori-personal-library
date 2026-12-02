@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { db, uid, wordCount, type Book, type Chapter, type ChapterStatus } from './db'
+import { db, uid, wordCount, assetUrl, type Book, type Chapter, type ChapterStatus } from './db'
 import { go } from './App'
 
 const STATUSES: ChapterStatus[] = ['idea', 'draft', 'revising', 'done']
@@ -105,7 +105,7 @@ export default function BookPage({ bookId }: { bookId: string }) {
 
       <header className="book-head">
         <div className="mini-cover" style={{ '--c': book.color } as React.CSSProperties}>
-          <span>{book.title}</span>
+          {book.coverAssetId ? <img src={assetUrl(book.coverAssetId)} alt="" /> : <span>{book.title}</span>}
         </div>
         <div>
           <p className="eyebrow">{journal ? 'Journal' : 'Novel'}</p>

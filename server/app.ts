@@ -123,9 +123,13 @@ export function createApp(opts: Options) {
   // versi lengkap untuk pemilik
   const ownBook = (r: BookRow) => ({ ...JSON.parse(r.data), id: r.id, visibility: r.visibility, hidden: !!r.hidden, shareToken: r.share_token })
   // versi untuk pembaca lain: tanpa token berbagi
+  const coverOf = (r: BookRow): string | null => {
+    const id = JSON.parse(r.data).coverAssetId
+    return typeof id === 'string' && isId(id) ? id : null
+  }
   const publicBook = (r: BookRow, viewerId: number) => {
     const d = JSON.parse(r.data)
-    return { id: r.id, title: d.title, kind: d.kind, color: d.color, finished: !!d.finished, author: author(r.owner_id), ...likeInfo(r.id, viewerId) }
+    return { id: r.id, title: d.title, kind: d.kind, color: d.color, finished: !!d.finished, coverAssetId: coverOf(r), author: author(r.owner_id), ...likeInfo(r.id, viewerId) }
   }
   const publishedChapters = (bookId: string) =>
     (db.prepare(`SELECT data FROM chapters WHERE book_id = ? AND json_extract(data, '$.published') = 1`).all(bookId) as { data: string }[]).map(
@@ -151,9 +155,12 @@ export function createApp(opts: Options) {
     const body = await readFile(join(ASSETS, id))
     return c.body(body, 200, { 'Content-Type': row.mime, 'Cache-Control': 'private, max-age=31536000, immutable' })
   }
-  // gambar boleh dibuka orang lain hanya kalau dipakai di bab yang dipublish dari buku yang boleh mereka lihat
+  // gambar boleh dibuka orang lain hanya kalau jadi cover buku itu atau dipakai di bab yang dipublish,
+  // dan gambarnya memang milik pemilik buku
   const usedInPublished = (bookId: string, assetId: string) =>
     !!db.prepare(`SELECT 1 FROM chapters WHERE book_id = ? AND json_extract(data, '$.published') = 1 AND instr(data, ?) > 0`).get(bookId, assetId)
+  const shownInBook = (r: BookRow, assetId: string) =>
+    !!db.prepare('SELECT 1 FROM assets WHERE id = ? AND owner_id = ?').get(assetId, r.owner_id) && (coverOf(r) === assetId || usedInPublished(r.id, assetId))
 
   const app = new Hono()
   app.use('*', async (c, next) => {
@@ -226,12 +233,15 @@ export function createApp(opts: Options) {
     const r = sharedRow(c.req.param('token'))
     if (!r || r.hidden) return c.json({ error: 'Not found' }, 404)
     const d = JSON.parse(r.data)
-    return c.json({ book: { id: r.id, title: d.title, kind: d.kind, color: d.color, author: author(r.owner_id) }, chapters: publishedChapters(r.id) })
+    return c.json({
+      book: { id: r.id, title: d.title, kind: d.kind, color: d.color, coverAssetId: coverOf(r), author: author(r.owner_id) },
+      chapters: publishedChapters(r.id),
+    })
   })
   api.get('/share/:token/assets/:id', async (c) => {
     const r = sharedRow(c.req.param('token'))
     const id = c.req.param('id')
-    if (!r || r.hidden || !isId(id) || !usedInPublished(r.id, id)) return c.notFound()
+    if (!r || r.hidden || !isId(id) || !shownInBook(r, id)) return c.notFound()
     return sendAsset(c, id)
   })
 
@@ -287,6 +297,11 @@ export function createApp(opts: Options) {
     const existing = bookRow(id)
     if (existing && existing.owner_id !== me(c).id) return c.json({ error: 'Not found' }, 404)
     data.id = id
+    // cover hanya boleh gambar milik sendiri; cover lama dihapus kalau diganti
+    const ownsAsset = (a: unknown) => typeof a === 'string' && isId(a) && !!db.prepare('SELECT 1 FROM assets WHERE id = ? AND owner_id = ?').get(a, me(c).id)
+    if (!ownsAsset(data.coverAssetId)) delete data.coverAssetId
+    const oldCover = existing && coverOf(existing)
+    if (oldCover && oldCover !== data.coverAssetId && ownsAsset(oldCover)) await removeAsset(oldCover)
     if (existing) db.prepare('UPDATE books SET data = ?, visibility = ? WHERE id = ?').run(JSON.stringify(data), vis, id)
     else
       db.prepare('INSERT INTO books (id, data, created_at, owner_id, visibility) VALUES (?, ?, ?, ?, ?)').run(
@@ -303,6 +318,8 @@ export function createApp(opts: Options) {
     if (!r || r.owner_id !== me(c).id) return c.json({ error: 'Not found' }, 404)
     for (const ch of db.prepare('SELECT data FROM chapters WHERE book_id = ?').all(r.id) as { data: string }[])
       await removeAssetsOf(JSON.parse(ch.data), r.owner_id)
+    const cover = coverOf(r)
+    if (cover && db.prepare('SELECT 1 FROM assets WHERE id = ? AND owner_id = ?').get(cover, r.owner_id)) await removeAsset(cover)
     db.prepare('DELETE FROM books WHERE id = ?').run(r.id)
     return c.json({ ok: true })
   })
@@ -385,7 +402,7 @@ export function createApp(opts: Options) {
     if (a.owner_id === u.id) return sendAsset(c, id)
     // gambar orang lain: hanya lewat bukunya yang publik, ?book=<id>
     const r = bookRow(c.req.query('book') ?? '')
-    if (r && r.owner_id === a.owner_id && isVisiblePublic(r) && usedInPublished(r.id, id)) return sendAsset(c, id)
+    if (r && isVisiblePublic(r) && shownInBook(r, id)) return sendAsset(c, id)
     return c.notFound()
   })
   api.delete('/assets/:id', async (c) => {

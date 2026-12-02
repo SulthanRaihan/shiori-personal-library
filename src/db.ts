@@ -14,10 +14,11 @@ export type Book = {
   visibility?: 'private' | 'public'
   hidden?: boolean
   shareToken?: string | null
+  coverAssetId?: string | null
 }
 
 // buku orang lain (atau milik sendiri) seperti tampil di perpustakaan bersama
-export type PublicBook = Pick<Book, 'id' | 'title' | 'kind' | 'color' | 'finished'> & { author: string; likes: number; liked: boolean }
+export type PublicBook = Pick<Book, 'id' | 'title' | 'kind' | 'color' | 'finished' | 'coverAssetId'> & { author: string; likes: number; liked: boolean }
 
 export type Me = { id: number; username: string; isAdmin: boolean; storageUsed: number; storageQuota: number }
 

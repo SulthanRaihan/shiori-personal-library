@@ -12,6 +12,7 @@ export type StageBook = {
   visibility?: string
   author?: string
   likes?: number
+  coverAssetId?: string | null
 }
 
 // start: masih di rak (punggung menghadap kita) · cover: ditarik keluar, cover terlihat
@@ -30,6 +31,7 @@ function useViewport() {
 
 export default function BookStage({
   book,
+  coverUrl,
   from,
   num,
   mine,
@@ -39,6 +41,7 @@ export default function BookStage({
   onDelete,
 }: {
   book: StageBook
+  coverUrl?: string
   from: DOMRect
   num: number
   mine: boolean
@@ -161,7 +164,8 @@ export default function BookStage({
 
         {/* cover: depan = sampul, belakang = halaman kiri */}
         <div className="b-cover" style={{ transform: isOpen ? 'rotateY(-180deg)' : 'rotateY(0deg)' }}>
-          <button className="face front" onClick={() => phase === 'cover' && setPhase('open')} aria-label={`Open ${book.title}`} tabIndex={phase === 'cover' ? 0 : -1}>
+          <button className={`face front ${coverUrl ? 'has-img' : ''}`} onClick={() => phase === 'cover' && setPhase('open')} aria-label={`Open ${book.title}`} tabIndex={phase === 'cover' ? 0 : -1}>
+            {coverUrl && <img className="cv-img" src={coverUrl} alt="" draggable={false} />}
             <span className="cv-frame">
               <span className="cv-kind">{journal ? 'Journal' : 'Novel'}</span>
               <span className="cv-title">{book.title || 'Untitled'}</span>
