@@ -289,6 +289,57 @@ test('scraps keep deleted blocks; images stay until nothing uses them', async ()
   assert.equal((await bob('GET', `books/${bb.id}/scraps`)).json.length, 0)
 })
 
+test('character & world cards: private, validated, images cleaned up', async () => {
+  const b = book('Cast book')
+  await alice('PUT', `books/${b.id}`, b)
+  const img = randomUUID()
+  await alice('PUT', `assets/${img}`, new Uint8Array(10), 'image/png')
+  const id = randomUUID()
+  const card = { bookId: b.id, type: 'character', name: '  Mira  ', aliases: ['the keeper', 'the keeper', ' ', 'M'], summary: 'Lights the lantern', notes: 'Hates rain', assetId: img }
+  assert.equal((await alice('PUT', `cards/${id}`, { ...card, name: ' ' })).status, 400)
+  await alice('PUT', `cards/${id}`, card)
+  await alice('PUT', `cards/${randomUUID()}`, { bookId: b.id, type: 'weird', name: 'Ashford' })
+  let cards = (await alice('GET', `books/${b.id}/cards`)).json
+  assert.deepEqual(cards.map((k: { name: string }) => k.name), ['Ashford', 'Mira'])
+  assert.equal(cards[0].type, 'character') // tipe aneh -> character
+  assert.deepEqual(cards[1].aliases, ['the keeper', 'M'])
+  assert.equal(cards[1].assetId, img)
+
+  // gambar dipakai kartu: tidak terhapus lewat DELETE /assets
+  await alice('DELETE', `assets/${img}`)
+  assert.equal((await alice('GET', `assets/${img}`)).status, 200)
+
+  // bob tidak bisa melihat, mengubah, menghapus, atau memindahkan kartu ke bukunya
+  assert.equal((await bob('GET', `books/${b.id}/cards`)).status, 404)
+  assert.equal((await bob('PUT', `cards/${id}`, { ...card, name: 'Hacked' })).status, 404)
+  const bb = book('Bob cast')
+  await bob('PUT', `books/${bb.id}`, bb)
+  assert.equal((await bob('PUT', `cards/${id}`, { ...card, bookId: bb.id })).status, 404)
+  assert.equal((await bob('DELETE', `cards/${id}`)).status, 404)
+  // bob tidak bisa memakai gambar alice
+  const bid = randomUUID()
+  await bob('PUT', `cards/${bid}`, { bookId: bb.id, name: 'Thief', assetId: img })
+  assert.equal((await bob('GET', `books/${bb.id}/cards`)).json[0].assetId, null)
+
+  // ganti gambar: yang lama dihapus
+  const img2 = randomUUID()
+  await alice('PUT', `assets/${img2}`, new Uint8Array(10), 'image/png')
+  await alice('PUT', `cards/${id}`, { ...card, assetId: img2 })
+  assert.equal((await alice('GET', `assets/${img}`)).status, 404)
+  // hapus kartu: gambarnya ikut terhapus
+  await alice('DELETE', `cards/${id}`)
+  assert.equal((await alice('GET', `assets/${img2}`)).status, 404)
+  cards = (await alice('GET', `books/${b.id}/cards`)).json
+  assert.equal(cards.length, 1)
+
+  // hapus buku: kartu & gambarnya hilang
+  const img3 = randomUUID()
+  await alice('PUT', `assets/${img3}`, new Uint8Array(10), 'image/png')
+  await alice('PUT', `cards/${cards[0].id}`, { ...cards[0], assetId: img3 })
+  await alice('DELETE', `books/${b.id}`)
+  assert.equal((await alice('GET', `assets/${img3}`)).status, 404)
+})
+
 test('ideas inbox: private, book must be your own, cleared book becomes unsorted', async () => {
   const b = book('Idea target')
   await alice('PUT', `books/${b.id}`, b)

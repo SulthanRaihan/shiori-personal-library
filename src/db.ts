@@ -21,6 +21,9 @@ export type Book = {
 export type Snapshot = { id: string; createdAt: number; name: string; reason: 'manual' | 'beforeRestore' | 'beforeRevise'; title: string; blocks: Block[] }
 export type Scrap = { id: string; createdAt: number; blocks: Block[]; source: string }
 
+export type CardType = 'character' | 'place' | 'thing'
+export type Card = { id: string; bookId: string; type: CardType; name: string; aliases: string[]; summary: string; notes: string; assetId: string | null; createdAt?: number }
+
 export type Idea = { id: string; text: string; bookId: string | null; createdAt: number }
 
 export type SearchHit =
@@ -124,6 +127,12 @@ export const db = {
   scraps: (bookId: string) => call<Scrap[]>(`books/${bookId}/scraps`),
   addScrap: (bookId: string, blocks: Block[], source: string) => call(`books/${bookId}/scraps`, send('POST', { blocks, source })),
   deleteScrap: (id: string) => call(`scraps/${id}`, { method: 'DELETE' }),
+  cards: (bookId: string) => call<Card[]>(`books/${bookId}/cards`),
+  putCard: async (c: Card) => {
+    const res = await fetch(`api/cards/${c.id}`, send('PUT', c))
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not save')
+  },
+  deleteCard: (id: string) => call(`cards/${id}`, { method: 'DELETE' }),
   ideas: () => call<Idea[]>('ideas'),
   addIdea: async (text: string, bookId: string | null) => {
     const res = await fetch('api/ideas', send('POST', { text, bookId }))

@@ -3,6 +3,7 @@ import { db, uid, wordCount, IMAGE_TYPES, type Block, type Chapter } from './db'
 import { go } from './App'
 import { AssetImage } from './AssetImage'
 import History from './History'
+import { CastDrawer } from './Cast'
 import { repeatedWords } from './repeated'
 
 type TextType = 'text' | 'heading' | 'quote'
@@ -17,6 +18,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   const fileInput = useRef<HTMLInputElement>(null)
   const insertAt = useRef(0)
   const [history, setHistory] = useState(false)
+  const [cast, setCast] = useState(false)
   const [note, setNote] = useState<string | null>(null) // banner "lanjut dari sini"
   const [leaving, setLeaving] = useState<string | null>(null) // tujuan saat menanyakan catatan
   const edited = useRef(false)
@@ -185,6 +187,9 @@ export default function Editor({ chapterId }: { chapterId: string }) {
           </span>
         </span>
         <span className="topbar-right">
+          <button className="link" onClick={() => setCast(true)}>
+            Cast
+          </button>
           <button className="link" onClick={() => setHistory(true)}>
             History
           </button>
@@ -279,6 +284,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
         ))}
       </article>
 
+      {cast && <CastDrawer chapter={ch} onClose={() => setCast(false)} />}
       {history && (
         <History
           chapter={ch}

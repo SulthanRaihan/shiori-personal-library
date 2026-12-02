@@ -100,6 +100,9 @@ export default function BookPage({ bookId }: { bookId: string }) {
               Read from start
             </button>
           )}
+          <button className="link" onClick={() => go(`/cast/${bookId}`)}>
+            {journal ? 'People' : 'Cast'}
+          </button>
           {ideaCount > 0 && (
             <button className="link" onClick={() => go(`/inbox/${bookId}`)}>
               Ideas · {ideaCount}

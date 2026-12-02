@@ -57,6 +57,9 @@ export function openDb(dataDir: string) {
       id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, text TEXT NOT NULL,
       book_id TEXT REFERENCES books(id) ON DELETE SET NULL, created_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS ideas_user ON ideas(user_id);
+    CREATE TABLE IF NOT EXISTS cards (
+      id TEXT PRIMARY KEY, book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE, data TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS cards_book ON cards(book_id);
   `)
   // migrasi dari versi satu pengguna: tambah kolom pemilik & visibilitas
   const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name)
@@ -155,7 +158,7 @@ export function createApp(opts: Options) {
     db.prepare('DELETE FROM assets WHERE id = ?').run(id)
     await unlink(join(ASSETS, id)).catch(() => {})
   }
-  // Gambar bisa dipakai di bab, snapshot, potongan, atau cover. File baru dihapus kalau sudah tidak dipakai di mana pun.
+  // Gambar bisa dipakai di bab, snapshot, potongan, kartu, atau cover. File baru dihapus kalau sudah tidak dipakai di mana pun.
   const assetIdsIn = (json: string) => [...json.matchAll(/"assetId":"([0-9a-f-]{36})"/g)].map((m) => m[1])
   const assetInUse = (id: string, ownerId: number) =>
     !!(
@@ -164,6 +167,7 @@ export function createApp(opts: Options) {
         .prepare('SELECT 1 FROM snapshots s JOIN chapters c ON c.id = s.chapter_id JOIN books b ON b.id = c.book_id WHERE b.owner_id = ? AND instr(s.data, ?) > 0')
         .get(ownerId, id) ||
       db.prepare('SELECT 1 FROM scraps s JOIN books b ON b.id = s.book_id WHERE b.owner_id = ? AND instr(s.data, ?) > 0').get(ownerId, id) ||
+      db.prepare('SELECT 1 FROM cards k JOIN books b ON b.id = k.book_id WHERE b.owner_id = ? AND instr(k.data, ?) > 0').get(ownerId, id) ||
       db.prepare(`SELECT 1 FROM books WHERE owner_id = ? AND json_extract(data, '$.coverAssetId') = ?`).get(ownerId, id)
     )
   async function removeUnused(ids: (string | null | undefined)[], ownerId: number) {
@@ -354,8 +358,9 @@ export function createApp(opts: Options) {
         assetIdsIn(x.data),
       ),
       ...(db.prepare('SELECT data FROM scraps WHERE book_id = ?').all(r.id) as { data: string }[]).flatMap((x) => assetIdsIn(x.data)),
+      ...(db.prepare('SELECT data FROM cards WHERE book_id = ?').all(r.id) as { data: string }[]).flatMap((x) => assetIdsIn(x.data)),
     ]
-    db.prepare('DELETE FROM books WHERE id = ?').run(r.id) // bab, snapshot & potongan ikut terhapus (cascade)
+    db.prepare('DELETE FROM books WHERE id = ?').run(r.id) // bab, snapshot, potongan & kartu ikut terhapus (cascade)
     await removeUnused(used, r.owner_id)
     return c.json({ ok: true })
   })
@@ -578,6 +583,58 @@ export function createApp(opts: Options) {
       | undefined
     if (!row) return c.json({ error: 'Not found' }, 404)
     db.prepare('DELETE FROM scraps WHERE id = ?').run(row.id)
+    await removeUnused(assetIdsIn(row.data), me(c).id)
+    return c.json({ ok: true })
+  })
+
+  // ── kartu karakter & dunia (pribadi, per buku) ──
+  const CARD_TYPES = new Set(['character', 'place', 'thing'])
+  const MAX_CARDS = 500
+  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+  api.get('/books/:id/cards', (c) => {
+    const r = bookRow(c.req.param('id'))
+    if (!r || r.owner_id !== me(c).id) return c.json([], 404)
+    const rows = db.prepare('SELECT id, data, created_at FROM cards WHERE book_id = ?').all(r.id) as { id: string; data: string; created_at: number }[]
+    return c.json(
+      rows.map((x) => ({ ...JSON.parse(x.data), id: x.id, bookId: r.id, createdAt: x.created_at })).sort((a, b) => a.name.localeCompare(b.name)),
+    )
+  })
+  api.put('/cards/:id', async (c) => {
+    const id = c.req.param('id')
+    const u = me(c)
+    const body = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>)
+    const r = bookRow(String(body.bookId ?? ''))
+    if (!isId(id) || !r || r.owner_id !== u.id) return c.json({ error: 'Not found' }, 404)
+    const old = db.prepare('SELECT book_id, data FROM cards WHERE id = ?').get(id) as { book_id: string; data: string } | undefined
+    if (old && old.book_id !== r.id) return c.json({ error: 'Not found' }, 404)
+    const name = str(body.name, 80)
+    if (!name) return c.json({ error: 'Give the card a name' }, 400)
+    const assetId =
+      typeof body.assetId === 'string' && db.prepare('SELECT 1 FROM assets WHERE id = ? AND owner_id = ?').get(body.assetId, u.id) ? body.assetId : null
+    const aliases = [...new Set((Array.isArray(body.aliases) ? body.aliases : []).map((a) => str(a, 40)).filter(Boolean))].slice(0, 10)
+    const data = JSON.stringify({
+      type: CARD_TYPES.has(String(body.type)) ? body.type : 'character',
+      name,
+      aliases,
+      summary: str(body.summary, 300),
+      notes: str(body.notes, 20000),
+      assetId,
+    })
+    if (old) db.prepare('UPDATE cards SET data = ? WHERE id = ?').run(data, id)
+    else {
+      if ((db.prepare('SELECT COUNT(*) n FROM cards WHERE book_id = ?').get(r.id) as { n: number }).n >= MAX_CARDS)
+        return c.json({ error: 'This book has too many cards' }, 400)
+      db.prepare('INSERT INTO cards (id, book_id, data, created_at) VALUES (?, ?, ?, ?)').run(id, r.id, data, Date.now())
+    }
+    if (old) await removeUnused(assetIdsIn(old.data), u.id) // gambar lama yang diganti
+    return c.json({ ok: true })
+  })
+  api.delete('/cards/:id', async (c) => {
+    const row = db.prepare('SELECT k.id, k.data FROM cards k JOIN books b ON b.id = k.book_id WHERE k.id = ? AND b.owner_id = ?').get(c.req.param('id'), me(c).id) as
+      | { id: string; data: string }
+      | undefined
+    if (!row) return c.json({ error: 'Not found' }, 404)
+    db.prepare('DELETE FROM cards WHERE id = ?').run(row.id)
     await removeUnused(assetIdsIn(row.data), me(c).id)
     return c.json({ ok: true })
   })
