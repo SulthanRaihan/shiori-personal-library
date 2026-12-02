@@ -226,6 +226,63 @@ test('search finds only your own writing; tags are cleaned', async () => {
   assert.equal((await alice('GET', 'search?q=t')).json.length, 0) // terlalu pendek
 })
 
+test('snapshots: save, restore (keeps the newest as a snapshot), private to the owner', async () => {
+  const b = book('Draft novel')
+  await alice('PUT', `books/${b.id}`, b)
+  const ch = chapter(b.id, false, { title: 'One', blocks: [{ id: 'a', type: 'text', text: 'first version' }] })
+  await alice('PUT', `chapters/${ch.id}`, ch)
+  const snap = (await alice('POST', `chapters/${ch.id}/snapshots`, { name: 'before rewrite' })).json.id
+  await alice('PUT', `chapters/${ch.id}`, { ...ch, blocks: [{ id: 'a', type: 'text', text: 'second version' }] })
+
+  assert.equal((await bob('GET', `chapters/${ch.id}/snapshots`)).status, 404)
+  assert.equal((await bob('POST', `snapshots/${snap}/restore`)).status, 404)
+  assert.equal((await bob('DELETE', `snapshots/${snap}`)).status, 404)
+
+  const restored = (await alice('POST', `snapshots/${snap}/restore`)).json
+  assert.equal(restored.blocks[0].text, 'first version')
+  assert.equal((await alice('GET', `chapters/${ch.id}`)).json.blocks[0].text, 'first version')
+  const list = (await alice('GET', `chapters/${ch.id}/snapshots`)).json
+  assert.equal(list.length, 2)
+  // isi terbaru tidak hilang: ada snapshot otomatis sebelum pemulihan
+  assert.ok(list.some((s: any) => s.reason === 'beforeRestore' && s.blocks[0].text === 'second version'))
+  assert.ok(list.some((s: any) => s.name === 'before rewrite'))
+})
+
+test('scraps keep deleted blocks; images stay until nothing uses them', async () => {
+  const b = book('Scrapbook')
+  await alice('PUT', `books/${b.id}`, b)
+  const img = randomUUID()
+  await alice('PUT', `assets/${img}`, new Uint8Array(10), 'image/png')
+  const ch = chapter(b.id, false, { blocks: [{ id: 'i', type: 'image', assetId: img, caption: '' }] })
+  await alice('PUT', `chapters/${ch.id}`, ch)
+  await alice('POST', `chapters/${ch.id}/snapshots`, {})
+  // blok gambar dihapus dari bab dan masuk potongan
+  await alice('PUT', `chapters/${ch.id}`, { ...ch, blocks: [] })
+  await alice('POST', `books/${b.id}/scraps`, { blocks: [{ id: 'i', type: 'image', assetId: img, caption: '' }, { id: 'e', type: 'text', text: '  ' }], source: 'Ch' })
+  const scraps = (await alice('GET', `books/${b.id}/scraps`)).json
+  assert.equal(scraps.length, 1)
+  assert.equal(scraps[0].blocks.length, 1) // blok kosong dibuang
+
+  // masih dipakai potongan & snapshot: tidak boleh terhapus
+  await alice('DELETE', `assets/${img}`)
+  assert.equal((await alice('GET', `assets/${img}`)).status, 200)
+  await alice('DELETE', `scraps/${scraps[0].id}`)
+  assert.equal((await alice('GET', `assets/${img}`)).status, 200) // snapshot masih memakainya
+  // bab dihapus: snapshot ikut hilang, gambar tidak dipakai lagi -> terhapus
+  await alice('DELETE', `chapters/${ch.id}`)
+  assert.equal((await alice('GET', `assets/${img}`)).status, 404)
+
+  // orang lain tidak bisa melihat / menambah / menghapus potongan alice, atau menyelipkan gambar orang lain
+  assert.equal((await bob('GET', `books/${b.id}/scraps`)).status, 404)
+  assert.equal((await bob('POST', `books/${b.id}/scraps`, { blocks: [{ id: 'x', type: 'text', text: 'hi' }] })).status, 404)
+  const bb = book('Bob scraps')
+  await bob('PUT', `books/${bb.id}`, bb)
+  const other = randomUUID()
+  await alice('PUT', `assets/${other}`, new Uint8Array(10), 'image/png')
+  await bob('POST', `books/${bb.id}/scraps`, { blocks: [{ id: 'x', type: 'image', assetId: other, caption: '' }] })
+  assert.equal((await bob('GET', `books/${bb.id}/scraps`)).json.length, 0)
+})
+
 test('log out everywhere, password change, disabled accounts', async () => {
   const alice2 = client()
   await alice2('POST', 'login', { username: 'alice', password: 'alice-pass-1' })

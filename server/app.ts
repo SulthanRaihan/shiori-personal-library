@@ -2,7 +2,7 @@
 // (publik = terlihat oleh sesama pemilik akun, bukan seluruh internet). Bab baru terlihat orang lain setelah dipublish.
 import { Hono, type Context } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { readFile, writeFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -46,6 +46,12 @@ export function openDb(dataDir: string) {
     CREATE TABLE IF NOT EXISTS likes (
       book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       created_at INTEGER NOT NULL, PRIMARY KEY (book_id, user_id));
+    CREATE TABLE IF NOT EXISTS snapshots (
+      id TEXT PRIMARY KEY, chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE, data TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS snapshots_chapter ON snapshots(chapter_id);
+    CREATE TABLE IF NOT EXISTS scraps (
+      id TEXT PRIMARY KEY, book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE, data TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS scraps_book ON scraps(book_id);
   `)
   // migrasi dari versi satu pengguna: tambah kolom pemilik & visibilitas
   const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name)
@@ -144,10 +150,21 @@ export function createApp(opts: Options) {
     db.prepare('DELETE FROM assets WHERE id = ?').run(id)
     await unlink(join(ASSETS, id)).catch(() => {})
   }
-  async function removeAssetsOf(ch: { blocks?: { type: string; assetId?: string }[] }, ownerId: number) {
-    for (const b of ch.blocks ?? [])
-      if (b.type === 'image' && b.assetId && db.prepare('SELECT 1 FROM assets WHERE id = ? AND owner_id = ?').get(b.assetId, ownerId))
-        await removeAsset(b.assetId)
+  // Gambar bisa dipakai di bab, snapshot, potongan, atau cover. File baru dihapus kalau sudah tidak dipakai di mana pun.
+  const assetIdsIn = (json: string) => [...json.matchAll(/"assetId":"([0-9a-f-]{36})"/g)].map((m) => m[1])
+  const assetInUse = (id: string, ownerId: number) =>
+    !!(
+      db.prepare('SELECT 1 FROM chapters c JOIN books b ON b.id = c.book_id WHERE b.owner_id = ? AND instr(c.data, ?) > 0').get(ownerId, id) ||
+      db
+        .prepare('SELECT 1 FROM snapshots s JOIN chapters c ON c.id = s.chapter_id JOIN books b ON b.id = c.book_id WHERE b.owner_id = ? AND instr(s.data, ?) > 0')
+        .get(ownerId, id) ||
+      db.prepare('SELECT 1 FROM scraps s JOIN books b ON b.id = s.book_id WHERE b.owner_id = ? AND instr(s.data, ?) > 0').get(ownerId, id) ||
+      db.prepare(`SELECT 1 FROM books WHERE owner_id = ? AND json_extract(data, '$.coverAssetId') = ?`).get(ownerId, id)
+    )
+  async function removeUnused(ids: (string | null | undefined)[], ownerId: number) {
+    for (const id of new Set(ids))
+      if (id && isId(id) && db.prepare('SELECT 1 FROM assets WHERE id = ? AND owner_id = ?').get(id, ownerId) && !assetInUse(id, ownerId))
+        await removeAsset(id)
   }
   async function sendAsset(c: Context, id: string) {
     const row = db.prepare('SELECT mime FROM assets WHERE id = ?').get(id) as { mime: string } | undefined
@@ -305,7 +322,6 @@ export function createApp(opts: Options) {
       ? [...new Set((data.tags as unknown[]).filter((t): t is string => typeof t === 'string').map((t) => t.trim().toLowerCase().slice(0, 24)).filter(Boolean))].slice(0, 10)
       : []
     const oldCover = existing && coverOf(existing)
-    if (oldCover && oldCover !== data.coverAssetId && ownsAsset(oldCover)) await removeAsset(oldCover)
     if (existing) db.prepare('UPDATE books SET data = ?, visibility = ? WHERE id = ?').run(JSON.stringify(data), vis, id)
     else
       db.prepare('INSERT INTO books (id, data, created_at, owner_id, visibility) VALUES (?, ?, ?, ?, ?)').run(
@@ -315,16 +331,22 @@ export function createApp(opts: Options) {
         me(c).id,
         vis,
       )
+    if (oldCover && oldCover !== data.coverAssetId) await removeUnused([oldCover], me(c).id)
     return c.json({ ok: true })
   })
   api.delete('/books/:id', async (c) => {
     const r = bookRow(c.req.param('id'))
     if (!r || r.owner_id !== me(c).id) return c.json({ error: 'Not found' }, 404)
-    for (const ch of db.prepare('SELECT data FROM chapters WHERE book_id = ?').all(r.id) as { data: string }[])
-      await removeAssetsOf(JSON.parse(ch.data), r.owner_id)
-    const cover = coverOf(r)
-    if (cover && db.prepare('SELECT 1 FROM assets WHERE id = ? AND owner_id = ?').get(cover, r.owner_id)) await removeAsset(cover)
-    db.prepare('DELETE FROM books WHERE id = ?').run(r.id)
+    const used = [
+      coverOf(r),
+      ...(db.prepare('SELECT data FROM chapters WHERE book_id = ?').all(r.id) as { data: string }[]).flatMap((x) => assetIdsIn(x.data)),
+      ...(db.prepare('SELECT s.data FROM snapshots s JOIN chapters c ON c.id = s.chapter_id WHERE c.book_id = ?').all(r.id) as { data: string }[]).flatMap((x) =>
+        assetIdsIn(x.data),
+      ),
+      ...(db.prepare('SELECT data FROM scraps WHERE book_id = ?').all(r.id) as { data: string }[]).flatMap((x) => assetIdsIn(x.data)),
+    ]
+    db.prepare('DELETE FROM books WHERE id = ?').run(r.id) // bab, snapshot & potongan ikut terhapus (cascade)
+    await removeUnused(used, r.owner_id)
     return c.json({ ok: true })
   })
   api.post('/books/:id/share', (c) => {
@@ -406,8 +428,119 @@ export function createApp(opts: Options) {
     const u = me(c)
     const row = chapterOwned(c.req.param('id'), u.id)
     if (!row) return c.json({ error: 'Not found' }, 404)
-    await removeAssetsOf(JSON.parse(row.data), u.id)
+    const used = [
+      ...assetIdsIn(row.data),
+      ...(db.prepare('SELECT data FROM snapshots WHERE chapter_id = ?').all(c.req.param('id')) as { data: string }[]).flatMap((x) => assetIdsIn(x.data)),
+    ]
     db.prepare('DELETE FROM chapters WHERE id = ?').run(c.req.param('id'))
+    await removeUnused(used, u.id)
+    return c.json({ ok: true })
+  })
+
+  // ── snapshot: salinan isi bab yang bisa dipulihkan ──
+  const MAX_SNAPSHOTS = 40
+  function takeSnapshot(chapterId: string, data: string, name: string, reason: string) {
+    const ch = JSON.parse(data)
+    const id = randomUUID()
+    db.prepare('INSERT INTO snapshots (id, chapter_id, data, created_at) VALUES (?, ?, ?, ?)').run(
+      id,
+      chapterId,
+      JSON.stringify({ name: String(name ?? '').slice(0, 80), reason, title: ch.title ?? '', blocks: ch.blocks ?? [] }),
+      Date.now(),
+    )
+    return id
+  }
+  async function trimSnapshots(chapterId: string, ownerId: number) {
+    const old = db
+      .prepare('SELECT id, data FROM snapshots WHERE chapter_id = ? ORDER BY created_at DESC LIMIT -1 OFFSET ?')
+      .all(chapterId, MAX_SNAPSHOTS) as { id: string; data: string }[]
+    for (const o of old) db.prepare('DELETE FROM snapshots WHERE id = ?').run(o.id)
+    await removeUnused(old.flatMap((o) => assetIdsIn(o.data)), ownerId)
+  }
+  const snapshotOwned = (id: string, userId: number) =>
+    db
+      .prepare('SELECT s.id, s.chapter_id, s.data FROM snapshots s JOIN chapters c ON c.id = s.chapter_id JOIN books b ON b.id = c.book_id WHERE s.id = ? AND b.owner_id = ?')
+      .get(id, userId) as { id: string; chapter_id: string; data: string } | undefined
+  const snapshotOut = (r: { id: string; data: string; created_at: number }) => ({ id: r.id, createdAt: r.created_at, ...JSON.parse(r.data) })
+
+  api.get('/chapters/:id/snapshots', (c) => {
+    if (!chapterOwned(c.req.param('id'), me(c).id)) return c.json([], 404)
+    const rows = db.prepare('SELECT id, data, created_at FROM snapshots WHERE chapter_id = ? ORDER BY created_at DESC').all(c.req.param('id'))
+    return c.json((rows as { id: string; data: string; created_at: number }[]).map(snapshotOut))
+  })
+  api.post('/chapters/:id/snapshots', async (c) => {
+    const row = chapterOwned(c.req.param('id'), me(c).id)
+    if (!row) return c.json({ error: 'Not found' }, 404)
+    const { name = '' } = await c.req.json<Record<string, string>>().catch(() => ({}) as Record<string, string>)
+    const id = takeSnapshot(c.req.param('id'), row.data, name, 'manual')
+    await trimSnapshots(c.req.param('id'), me(c).id)
+    return c.json({ id })
+  })
+  // pulihkan: isi sekarang disimpan dulu sebagai snapshot, baru diganti
+  api.post('/snapshots/:id/restore', async (c) => {
+    const snap = snapshotOwned(c.req.param('id'), me(c).id)
+    if (!snap) return c.json({ error: 'Not found' }, 404)
+    const row = chapterOwned(snap.chapter_id, me(c).id)!
+    takeSnapshot(snap.chapter_id, row.data, '', 'beforeRestore')
+    const s2 = JSON.parse(snap.data)
+    const ch = { ...JSON.parse(row.data), title: s2.title, blocks: s2.blocks, updatedAt: Date.now() }
+    db.prepare('UPDATE chapters SET data = ? WHERE id = ?').run(JSON.stringify(ch), snap.chapter_id)
+    await trimSnapshots(snap.chapter_id, me(c).id)
+    return c.json(ch)
+  })
+  api.delete('/snapshots/:id', async (c) => {
+    const snap = snapshotOwned(c.req.param('id'), me(c).id)
+    if (!snap) return c.json({ error: 'Not found' }, 404)
+    db.prepare('DELETE FROM snapshots WHERE id = ?').run(snap.id)
+    await removeUnused(assetIdsIn(snap.data), me(c).id)
+    return c.json({ ok: true })
+  })
+
+  // ── potongan: blok yang dihapus dari editor, per buku ──
+  const MAX_SCRAPS = 300
+  api.get('/books/:id/scraps', (c) => {
+    const r = bookRow(c.req.param('id'))
+    if (!r || r.owner_id !== me(c).id) return c.json([], 404)
+    const rows = db.prepare('SELECT id, data, created_at FROM scraps WHERE book_id = ? ORDER BY created_at DESC').all(r.id) as {
+      id: string
+      data: string
+      created_at: number
+    }[]
+    return c.json(rows.map((x) => ({ id: x.id, createdAt: x.created_at, ...JSON.parse(x.data) })))
+  })
+  api.post('/books/:id/scraps', async (c) => {
+    const r = bookRow(c.req.param('id'))
+    const u = me(c)
+    if (!r || r.owner_id !== u.id) return c.json({ error: 'Not found' }, 404)
+    const body = await c.req.json<{ blocks?: unknown; source?: unknown }>().catch(() => ({}) as { blocks?: unknown; source?: unknown })
+    // hanya blok teks/gambar yang wajar; gambar harus milik sendiri
+    const blocks = (Array.isArray(body.blocks) ? body.blocks : []).slice(0, 50).filter((b: { type?: string; text?: unknown; assetId?: unknown }) =>
+      ['text', 'heading', 'quote'].includes(b?.type ?? '')
+        ? typeof b.text === 'string' && b.text.trim() && b.text.length <= 50000
+        : b?.type === 'image' && typeof b.assetId === 'string' && !!db.prepare('SELECT 1 FROM assets WHERE id = ? AND owner_id = ?').get(b.assetId, u.id),
+    )
+    if (!blocks.length) return c.json({ ok: true })
+    db.prepare('INSERT INTO scraps (id, book_id, data, created_at) VALUES (?, ?, ?, ?)').run(
+      randomUUID(),
+      r.id,
+      JSON.stringify({ blocks, source: String(body.source ?? '').slice(0, 200) }),
+      Date.now(),
+    )
+    const old = db.prepare('SELECT id, data FROM scraps WHERE book_id = ? ORDER BY created_at DESC LIMIT -1 OFFSET ?').all(r.id, MAX_SCRAPS) as {
+      id: string
+      data: string
+    }[]
+    for (const o of old) db.prepare('DELETE FROM scraps WHERE id = ?').run(o.id)
+    await removeUnused(old.flatMap((o) => assetIdsIn(o.data)), u.id)
+    return c.json({ ok: true })
+  })
+  api.delete('/scraps/:id', async (c) => {
+    const row = db.prepare('SELECT s.id, s.data FROM scraps s JOIN books b ON b.id = s.book_id WHERE s.id = ? AND b.owner_id = ?').get(c.req.param('id'), me(c).id) as
+      | { id: string; data: string }
+      | undefined
+    if (!row) return c.json({ error: 'Not found' }, 404)
+    db.prepare('DELETE FROM scraps WHERE id = ?').run(row.id)
+    await removeUnused(assetIdsIn(row.data), me(c).id)
     return c.json({ ok: true })
   })
 
@@ -440,7 +573,7 @@ export function createApp(opts: Options) {
   })
   api.delete('/assets/:id', async (c) => {
     const id = c.req.param('id')
-    if (db.prepare('SELECT 1 FROM assets WHERE id = ? AND owner_id = ?').get(id, me(c).id)) await removeAsset(id)
+    await removeUnused([id], me(c).id) // tidak dihapus kalau masih dipakai (bab, snapshot, potongan, cover)
     return c.json({ ok: true })
   })
 

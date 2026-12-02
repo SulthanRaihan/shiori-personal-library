@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { db, uid, wordCount, IMAGE_TYPES, type Block, type Chapter } from './db'
 import { go } from './App'
 import { AssetImage } from './AssetImage'
+import History from './History'
 
 type TextType = 'text' | 'heading' | 'quote'
 
@@ -14,15 +15,23 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   const timer = useRef<number>(0)
   const fileInput = useRef<HTMLInputElement>(null)
   const insertAt = useRef(0)
+  const [history, setHistory] = useState(false)
+  const [toast, setToast] = useState('')
+  const toastTimer = useRef<number>(0)
+  const say = (msg: string) => {
+    setToast(msg)
+    clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToast(''), 2400)
+  }
 
   useEffect(() => {
     db.chapter(chapterId).then((c) => (c ? setCh(c) : go('/')))
   }, [chapterId])
 
   // Autosave: simpan ~0.8 detik setelah berhenti mengetik, dan saat keluar halaman
-  const flush = () => {
+  const flush = async () => {
     clearTimeout(timer.current)
-    if (latest.current) db.putChapter(latest.current).then(() => setSaved(true))
+    if (latest.current) await db.putChapter(latest.current).then(() => setSaved(true))
   }
   useEffect(() => {
     addEventListener('beforeunload', flush)
@@ -57,7 +66,11 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   function removeBlock(id: string, focusPrev = false) {
     const i = blocks.findIndex((b) => b.id === id)
     const b = blocks[i]
-    if (b.type === 'image') db.deleteAsset(b.assetId)
+    // blok yang dihapus tidak hilang: masuk ke Potongan buku ini (gambar tetap disimpan)
+    if (b.type === 'image' || ('text' in b && b.text.trim())) {
+      db.addScrap(ch!.bookId, [b], ch!.title)
+      say('Moved to Scraps')
+    }
     if (focusPrev) {
       const prev = blocks.slice(0, i).reverse().find((x) => 'text' in x)
       if (prev) setFocusId(prev.id + ':end')
@@ -106,9 +119,14 @@ export default function Editor({ chapterId }: { chapterId: string }) {
         <span className="muted small">
           {wordCount(blocks).toLocaleString()} words · {saved ? 'Saved' : 'Saving…'}
         </span>
-        <button className="link" onClick={() => (flush(), go(`/read/${ch.id}`))}>
-          Read
-        </button>
+        <span className="topbar-right">
+          <button className="link" onClick={() => setHistory(true)}>
+            History
+          </button>
+          <button className="link" onClick={() => (flush(), go(`/read/${ch.id}`))}>
+            Read
+          </button>
+        </span>
       </nav>
 
       <article
@@ -172,6 +190,30 @@ export default function Editor({ chapterId }: { chapterId: string }) {
           </div>
         ))}
       </article>
+
+      {history && (
+        <History
+          chapter={ch}
+          flush={flush}
+          onClose={() => setHistory(false)}
+          onRestored={(c) => {
+            clearTimeout(timer.current)
+            latest.current = null
+            setCh(c)
+            setSaved(true)
+            say('Restored. The previous text was kept as a snapshot.')
+          }}
+          onInsert={(bs) => {
+            setBlocks((all) => {
+              const empty = all.length === 1 && 'text' in all[0] && !all[0].text.trim() // bab kosong: ganti blok kosongnya
+              return [...(empty ? [] : all), ...bs.map((x) => ({ ...x, id: uid() }))]
+            })
+            say('Added to the end of this chapter')
+          }}
+          say={say}
+        />
+      )}
+      {toast && <div className="toast">{toast}</div>}
 
       <input
         ref={fileInput}

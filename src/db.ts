@@ -18,6 +18,9 @@ export type Book = {
   tags?: string[]
 }
 
+export type Snapshot = { id: string; createdAt: number; name: string; reason: 'manual' | 'beforeRestore' | 'beforeRevise'; title: string; blocks: Block[] }
+export type Scrap = { id: string; createdAt: number; blocks: Block[]; source: string }
+
 export type SearchHit =
   | { type: 'book'; bookId: string; bookTitle: string; kind: BookKind; color: string; tags: string[] }
   | { type: 'chapter'; bookId: string; bookTitle: string; kind: BookKind; color: string; chapterId: string; title: string; date: number; snippet: string }
@@ -109,6 +112,13 @@ export const db = {
 
   shared: (token: string) => call<{ book: PublicBook; chapters: Chapter[] } | undefined>(`share/${token}`),
 
+  snapshots: (chapterId: string) => call<Snapshot[]>(`chapters/${chapterId}/snapshots`),
+  saveSnapshot: (chapterId: string, name = '') => call<{ id: string }>(`chapters/${chapterId}/snapshots`, send('POST', { name })),
+  restoreSnapshot: (id: string) => call<Chapter>(`snapshots/${id}/restore`, { method: 'POST' }),
+  deleteSnapshot: (id: string) => call(`snapshots/${id}`, { method: 'DELETE' }),
+  scraps: (bookId: string) => call<Scrap[]>(`books/${bookId}/scraps`),
+  addScrap: (bookId: string, blocks: Block[], source: string) => call(`books/${bookId}/scraps`, send('POST', { blocks, source })),
+  deleteScrap: (id: string) => call(`scraps/${id}`, { method: 'DELETE' }),
   search: (q: string) => call<SearchHit[]>(`search?q=${encodeURIComponent(q)}`),
   library: () => call<PublicBook[]>('library'),
   author: (username: string) => call<{ username: string; books: PublicBook[] } | undefined>(`u/${username}`),
