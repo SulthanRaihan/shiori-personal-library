@@ -1,0 +1,25 @@
+# Shiori di server Arise. Container ini masuk ke jaringan Docker milik Arise,
+# lalu Caddy Arise meneruskan https://arise.pleco-tiyanki.ts.net/shiori/ ke sini.
+# Nyalakan Arise dulu (jaringan arise_default dibuat oleh Arise), lalu:
+#   ./server.sh up
+name: shiori
+
+services:
+  shiori:
+    build: { context: ., network: host }   # host net: build ikut VPN host, sama seperti Arise
+    image: shiori
+    restart: unless-stopped
+    # jalan sebagai pemilik folder ./data (server.sh mengisi ini otomatis)
+    user: "${SHIORI_UID:-1000}:${SHIORI_GID:-1000}"
+    environment:
+      SHIORI_PASSWORD: ${SHIORI_PASSWORD:?set SHIORI_PASSWORD in .env}
+      SHIORI_SECRET: ${SHIORI_SECRET:?set SHIORI_SECRET in .env}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ./data:/data       # shiori.db, folder assets/ (gambar), backups/ (harian jam 04)
+    networks: [arise]
+
+networks:
+  arise:
+    external: true
+    name: arise_default

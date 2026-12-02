@@ -1,0 +1,191 @@
+import { useEffect, useState } from 'react'
+import { db, uid, wordCount, type Book, type Chapter, type ChapterStatus } from './db'
+import { go } from './App'
+
+const STATUSES: ChapterStatus[] = ['idea', 'draft', 'revising', 'done']
+export const fmtDate = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+
+export function excerpt(c: Chapter, n = 140) {
+  const t = c.blocks.map((b) => ('text' in b ? b.text : '')).join(' ').replace(/\s+/g, ' ').trim()
+  return t.length > n ? t.slice(0, n) + '…' : t
+}
+
+export default function BookPage({ bookId }: { bookId: string }) {
+  const [book, setBook] = useState<Book | null>(null)
+  const [chapters, setChapters] = useState<Chapter[]>([])
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [shareOpen, setShareOpen] = useState(false)
+
+  const load = () => db.chapters(bookId).then(setChapters)
+  useEffect(() => {
+    db.book(bookId).then((b) => (b ? setBook(b) : go('/')))
+    load()
+  }, [bookId])
+
+  if (!book) return null
+  const journal = book.kind === 'journal'
+  // Jurnal: terbaru di atas, urut tanggal. Novel: urutan manual (drag).
+  const list = journal ? [...chapters].sort((a, b) => b.date - a.date) : chapters
+  const words = chapters.reduce((n, c) => n + wordCount(c.blocks), 0)
+
+  async function add() {
+    const now = Date.now()
+    const c: Chapter = {
+      id: uid(),
+      bookId,
+      title: journal ? fmtDate(now) : '',
+      date: now,
+      order: chapters.length,
+      status: 'draft',
+      blocks: [{ id: uid(), type: 'text', text: '' }],
+      updatedAt: now,
+    }
+    await db.putChapter(c)
+    go(`/write/${c.id}`)
+  }
+
+  async function setStatus(c: Chapter, status: ChapterStatus) {
+    await db.putChapter({ ...c, status })
+    load()
+  }
+
+  async function remove(c: Chapter) {
+    if (!confirm(`Delete “${c.title || 'Untitled'}”? This can't be undone.`)) return
+    await db.deleteChapter(c)
+    load()
+  }
+
+  async function drop(targetId: string) {
+    if (!dragId || dragId === targetId) return
+    const next = [...chapters]
+    const from = next.findIndex((c) => c.id === dragId)
+    const [moved] = next.splice(from, 1)
+    next.splice(
+      next.findIndex((c) => c.id === targetId),
+      0,
+      moved,
+    )
+    const renumbered = next.map((c, i) => ({ ...c, order: i }))
+    setChapters(renumbered)
+    await Promise.all(renumbered.map((c) => db.putChapter(c)))
+  }
+
+  return (
+    <div className="paper page-enter">
+      <nav className="topbar">
+        <button className="link" onClick={() => go('/')}>
+          ← Library
+        </button>
+        <span className="topbar-right">
+          {chapters.length > 0 && (
+            <button className="link" onClick={() => go(`/read/${list[journal ? list.length - 1 : 0].id}`)}>
+              Read from start
+            </button>
+          )}
+          <button className="link" onClick={() => setShareOpen(!shareOpen)}>
+            {book.shareToken ? 'Shared ●' : 'Share'}
+          </button>
+        </span>
+      </nav>
+      {shareOpen && <SharePanel book={book} onChange={setBook} />}
+
+      <header className="book-head">
+        <div className="mini-cover" style={{ '--c': book.color } as React.CSSProperties}>
+          <span>{book.title}</span>
+        </div>
+        <div>
+          <p className="eyebrow">{journal ? 'Journal' : 'Novel'}</p>
+          <h1>{book.title || 'Untitled'}</h1>
+          <p className="muted">
+            {chapters.length} {journal ? 'entries' : 'chapters'} · {words.toLocaleString()} words
+          </p>
+        </div>
+      </header>
+
+      <button className="add-row" onClick={add}>
+        + {journal ? "Today's entry" : 'New chapter'}
+      </button>
+
+      <ol className="chapters">
+        {list.map((c, i) => (
+          <li
+            key={c.id}
+            draggable={!journal}
+            onDragStart={() => setDragId(c.id)}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={() => drop(c.id)}
+            onDragEnd={() => setDragId(null)}
+            className={dragId === c.id ? 'dragging' : ''}
+          >
+            {!journal && <span className="handle" title="Drag to reorder">⋮⋮</span>}
+            <button className="chapter-main" onClick={() => go(`/write/${c.id}`)}>
+              <span className="ch-num">{journal ? '' : `${i + 1}.`}</span>
+              <span className="ch-body">
+                <strong>{c.title || 'Untitled'}</strong>
+                <span className="muted">{excerpt(c) || 'Empty'}</span>
+              </span>
+            </button>
+            <div className="ch-meta">
+              <select value={c.status} onChange={(e) => setStatus(c, e.target.value as ChapterStatus)} className={`status s-${c.status}`}>
+                {STATUSES.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+              <span className="muted small">{fmtDate(c.date)}</span>
+              <button className="icon" onClick={() => remove(c)} title="Delete">
+                ×
+              </button>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+function SharePanel({ book, onChange }: { book: Book; onChange: (b: Book) => void }) {
+  const [copied, setCopied] = useState(false)
+  const url = book.shareToken ? `${location.origin}${location.pathname}#/s/${book.shareToken}` : ''
+
+  async function toggle() {
+    if (book.shareToken) {
+      if (!confirm('Turn off the link? Anyone who has it will no longer be able to read this book.')) return
+      await db.unshare(book.id)
+      onChange({ ...book, shareToken: null })
+    } else {
+      const { shareToken } = await db.share(book.id)
+      onChange({ ...book, shareToken })
+    }
+  }
+
+  return (
+    <div className="share-panel">
+      {book.shareToken ? (
+        <>
+          <p>Anyone with this link can read this book (chapters marked “idea” stay hidden).</p>
+          <div className="share-row">
+            <input readOnly value={url} onFocus={(e) => e.target.select()} />
+            <button
+              onClick={async () => {
+                await navigator.clipboard.writeText(url)
+                setCopied(true)
+              }}
+            >
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+          <button className="link danger-link" onClick={toggle}>
+            Turn off link
+          </button>
+        </>
+      ) : (
+        <>
+          <p>This book is private. Create a read-only link to share it with friends.</p>
+          <button className="primary-btn" onClick={toggle}>
+            Create link
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
