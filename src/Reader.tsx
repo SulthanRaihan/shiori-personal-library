@@ -67,7 +67,7 @@ export default function Reader({ chapterId }: { chapterId: string }) {
   )
 }
 
-export function ChapterBody({ ch, imgBase }: { ch: Chapter; imgBase?: string }) {
+export function ChapterBody({ ch, imgBase, bookId }: { ch: Chapter; imgBase?: string; bookId?: string }) {
   return (
     <>
       {ch.blocks.map((b) => {
@@ -75,7 +75,7 @@ export function ChapterBody({ ch, imgBase }: { ch: Chapter; imgBase?: string }) 
         if (b.type === 'image')
           return (
             <figure key={b.id} className="figure">
-              <AssetImage id={b.assetId} alt={b.caption} base={imgBase} />
+              <AssetImage id={b.assetId} alt={b.caption} base={imgBase} bookId={bookId} />
               {b.caption && <figcaption>{b.caption}</figcaption>}
             </figure>
           )

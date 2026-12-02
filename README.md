@@ -1,6 +1,12 @@
 # Shiori 栞 (web)
 
-Perpustakaan pribadi untuk jurnal dan mini novel: rak buku, editor blok (teks, judul, kutipan, gambar, pembatas), mode baca, dan link baca-saja untuk dibagikan.
+Perpustakaan kecil untuk jurnal dan mini novel, untuk kamu dan teman-teman (pakai undangan).
+Tiap orang punya rak sendiri; buku bisa **privat** atau **publik**. Buku publik tampil di **Library** bersama,
+tapi hanya bab yang sudah di-**Publish**. Anggota bisa memberi ♥ pada buku orang lain.
+
+- Rak buku, editor blok (teks, judul, kutipan, gambar, pembatas), mode baca
+- Akun dengan kode undangan, admin (kamu): buat undangan, nonaktifkan akun, sembunyikan buku
+- Link berbagi per buku untuk orang tanpa akun (hanya bab yang dipublish)
 
 - **Web:** React + Vite (`src/`)
 - **Server:** Hono di Node 24, SQLite bawaan Node, gambar disimpan sebagai file (`server/index.ts`)
@@ -13,6 +19,7 @@ cp .env.example .env    # isi SHIORI_PASSWORD, SHIORI_SECRET (openssl rand -hex 
 pnpm install
 pnpm server             # API di :8787
 pnpm dev                # web di :5173, /api diteruskan ke :8787
+pnpm test               # tes keamanan: akun A tidak bisa membaca/mengubah milik akun B
 ```
 
 ## Deploy ke laptop server
@@ -55,6 +62,21 @@ Ingat aturan VPN di server: **Mullvad nyala** hanya saat `git clone` / `pull` / 
 Kalau mesin baru di tailnet muncul sebagai `shiori-1`, hapus mesin `shiori` lama di
 https://login.tailscale.com/admin/machines, lalu `docker compose down -v && ./server.sh up` dengan auth key baru.
 
+### Mengundang teman
+
+Masuk sebagai admin → `@username` (pojok kanan atas) → **Admin** → **+ New invite**. Link undangan langsung
+tersalin; kirim ke **satu** teman. Link itu membuka form daftar dengan kode sudah terisi, dan hanya bisa dipakai sekali.
+
+### Update dari versi satu pengguna
+
+Kalau server masih menjalankan Shiori versi lama (satu password, tanpa akun):
+
+1. Tambahkan `SHIORI_ADMIN_USERNAME=<username-mu>` ke `.env` (kalau tidak, namanya `admin`).
+   `SHIORI_PASSWORD` yang lama jadi password akun itu, dan **harus minimal 8 karakter**, kalau tidak server menolak start.
+2. Mullvad nyala → `./server.sh update` → Mullvad mati.
+3. Masuk dengan username + password tadi. Semua buku lama otomatis jadi milikmu dan tetap **privat**.
+   Bab lama belum ter-publish, jadi link berbagi lama baru menampilkan isi setelah kamu menekan **Publish** pada bab yang ingin dibagikan.
+
 ### Sehari-hari
 
 | Perintah | Fungsi |
@@ -72,12 +94,17 @@ Semua data ada di `~/shiori/data/`. Salin folder itu (misalnya ke Google Drive) 
 
 ### Berbagi
 
-Di halaman buku → **Share** → *Create link*. Siapa pun yang punya link bisa membaca buku itu (tanpa login).
-Bab berstatus **idea** tidak ikut terlihat. *Turn off link* langsung mematikan link lama.
+- **Private / Public** (di halaman buku): Public = tampil di Library untuk semua anggota. Orang tanpa akun tidak bisa melihatnya.
+- **Publish** (per bab): hanya bab yang dipublish yang bisa dibaca orang lain, lewat Library maupun link berbagi.
+- **Share** → *Create link*: untuk orang tanpa akun. *Turn off link* langsung mematikan link lama.
 
 ### Keamanan
 
 - Pakai password panjang dan unik (misalnya 4–5 kata acak). Tidak ada 2FA, jadi password inilah kuncinya.
-- HP hilang? Di rak buku → **Log out everywhere**: semua device harus login ulang.
+- Pendaftaran hanya dengan kode undangan sekali pakai dari admin.
+- Server memeriksa pemilik di setiap permintaan; `pnpm test` membuktikan akun lain tidak bisa membaca, mengubah,
+  atau menghapus buku/bab/gambar privat, dan hanya bab yang dipublish yang terlihat.
+- HP hilang? **Account** → **Log out everywhere**: semua device akun itu harus login ulang. Ganti password juga mengeluarkan device lain.
+- Admin bisa menonaktifkan akun (langsung keluar, buku publiknya hilang dari Library) dan menyembunyikan buku.
 - Upload hanya menerima JPG, PNG, WebP, GIF, HEIC, AVIF. SVG ditolak karena bisa berisi skrip.
 - Folder `data/` tidak dienkripsi. Simpan salinan backup di tempat yang aman.

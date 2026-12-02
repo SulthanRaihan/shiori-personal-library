@@ -27,6 +27,7 @@ export default function BookPage({ bookId }: { bookId: string }) {
   // Jurnal: terbaru di atas, urut tanggal. Novel: urutan manual (drag).
   const list = journal ? [...chapters].sort((a, b) => b.date - a.date) : chapters
   const words = chapters.reduce((n, c) => n + wordCount(c.blocks), 0)
+  const published = chapters.filter((c) => c.published).length
 
   async function add() {
     const now = Date.now()
@@ -47,6 +48,19 @@ export default function BookPage({ bookId }: { bookId: string }) {
   async function setStatus(c: Chapter, status: ChapterStatus) {
     await db.putChapter({ ...c, status })
     load()
+  }
+
+  async function setPublished(c: Chapter, on: boolean) {
+    await db.putChapter({ ...c, published: on })
+    load()
+  }
+
+  async function setVisibility(v: 'private' | 'public') {
+    if (!book) return
+    if (v === 'public' && !confirm('Make this book public? Everyone with a Shiori account will see its published chapters in the Library.')) return
+    const next = { ...book, visibility: v }
+    await db.putBook(next)
+    setBook(next)
   }
 
   async function remove(c: Chapter) {
@@ -74,7 +88,7 @@ export default function BookPage({ bookId }: { bookId: string }) {
     <div className="paper page-enter">
       <nav className="topbar">
         <button className="link" onClick={() => go('/')}>
-          ← Library
+          ← My shelf
         </button>
         <span className="topbar-right">
           {chapters.length > 0 && (
@@ -97,8 +111,22 @@ export default function BookPage({ bookId }: { bookId: string }) {
           <p className="eyebrow">{journal ? 'Journal' : 'Novel'}</p>
           <h1>{book.title || 'Untitled'}</h1>
           <p className="muted">
-            {chapters.length} {journal ? 'entries' : 'chapters'} · {words.toLocaleString()} words
+            {chapters.length} {journal ? (chapters.length === 1 ? 'entry' : 'entries') : chapters.length === 1 ? 'chapter' : 'chapters'} · {words.toLocaleString()} words
           </p>
+          <div className="visibility">
+            <div className="seg small-seg">
+              {(['private', 'public'] as const).map((v) => (
+                <button key={v} className={(book.visibility ?? 'private') === v ? 'on' : ''} onClick={() => setVisibility(v)}>
+                  {v === 'private' ? '🔒 Private' : '🌐 Public'}
+                </button>
+              ))}
+            </div>
+            <span className="muted small">
+              {book.visibility === 'public'
+                ? `Members see the ${published} published ${published === 1 ? 'chapter' : 'chapters'} in the Library.`
+                : 'Only you can see this book.'}
+            </span>
+          </div>
         </div>
       </header>
 
@@ -126,6 +154,13 @@ export default function BookPage({ bookId }: { bookId: string }) {
               </span>
             </button>
             <div className="ch-meta">
+              <button
+                className={`pub ${c.published ? 'on' : ''}`}
+                onClick={() => setPublished(c, !c.published)}
+                title={c.published ? 'Published: readers can see this' : 'Not published: only you can see this'}
+              >
+                {c.published ? 'Published' : 'Publish'}
+              </button>
               <select value={c.status} onChange={(e) => setStatus(c, e.target.value as ChapterStatus)} className={`status s-${c.status}`}>
                 {STATUSES.map((s) => (
                   <option key={s}>{s}</option>
@@ -162,7 +197,7 @@ function SharePanel({ book, onChange }: { book: Book; onChange: (b: Book) => voi
     <div className="share-panel">
       {book.shareToken ? (
         <>
-          <p>Anyone with this link can read this book (chapters marked “idea” stay hidden).</p>
+          <p>Anyone with this link can read the published chapters of this book, even without an account.</p>
           <div className="share-row">
             <input readOnly value={url} onFocus={(e) => e.target.select()} />
             <button

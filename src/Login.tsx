@@ -1,7 +1,12 @@
 import { useState } from 'react'
 import { db } from './db'
+import { go } from './App'
 
-export default function Login({ onDone }: { onDone: () => void }) {
+// Masuk, atau daftar kalau punya kode undangan (link #/join/<kode> langsung membuka mode daftar)
+export default function Login({ invite, onDone }: { invite: string; onDone: () => void }) {
+  const [mode, setMode] = useState<'login' | 'signup'>(invite ? 'signup' : 'login')
+  const [code, setCode] = useState(invite)
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -10,10 +15,11 @@ export default function Login({ onDone }: { onDone: () => void }) {
     e.preventDefault()
     setBusy(true)
     setError('')
-    const ok = await db.login(password).catch(() => false)
+    const err = mode === 'login' ? await db.login(username, password) : await db.signup(code, username, password)
     setBusy(false)
-    if (ok) onDone()
-    else setError('Wrong password')
+    if (err) return setError(err)
+    go('/')
+    onDone()
   }
 
   return (
@@ -21,12 +27,32 @@ export default function Login({ onDone }: { onDone: () => void }) {
       <div className="lamp-glow" />
       <form className="dialog" onSubmit={submit}>
         <img src="icon.png" alt="" className="login-icon" />
-        <h3>Shiori 栞</h3>
-        <input type="password" autoFocus autoComplete="current-password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <h3>{mode === 'login' ? 'Shiori 栞' : 'Join Shiori'}</h3>
+        {mode === 'signup' && <input placeholder="Invite code" value={code} onChange={(e) => setCode(e.target.value.trim())} required />}
+        <input
+          placeholder="Username"
+          autoComplete="username"
+          autoCapitalize="none"
+          value={username}
+          onChange={(e) => setUsername(e.target.value.toLowerCase())}
+          required
+        />
+        <input
+          type="password"
+          placeholder={mode === 'login' ? 'Password' : 'Password (8+ characters)'}
+          autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+        />
+        {mode === 'signup' && <p className="hint">Username: 3–20 lowercase letters, numbers or _. Others will see it on your public books.</p>}
         {error && <p className="error">{error}</p>}
         <div className="dialog-actions">
-          <button className="primary" disabled={busy || !password}>
-            {busy ? 'Opening…' : 'Open library'}
+          <button type="button" className="link" onClick={() => (setMode(mode === 'login' ? 'signup' : 'login'), setError(''))}>
+            {mode === 'login' ? 'Have an invite?' : 'I already have an account'}
+          </button>
+          <button className="primary" disabled={busy}>
+            {busy ? '…' : mode === 'login' ? 'Open library' : 'Create account'}
           </button>
         </div>
       </form>

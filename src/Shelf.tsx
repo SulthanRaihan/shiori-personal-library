@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { db, uid, wordCount, SPINE_COLORS, type Book, type BookKind } from './db'
-import { go } from './App'
+import { db, uid, wordCount, SPINE_COLORS, type Book, type BookKind, type PublicBook } from './db'
+import { go, useMe } from './App'
 
 type Filter = 'all' | BookKind
+export type ShelfMode = { kind: 'mine' } | { kind: 'library' } | { kind: 'author'; username: string }
+type AnyBook = (Book | PublicBook) & { author?: string; likes?: number; liked?: boolean }
 
 // Angka acak tapi tetap untuk tiap buku, supaya tinggi punggung tidak berubah-ubah
 function seeded(id: string, min: number, max: number) {
@@ -11,39 +13,49 @@ function seeded(id: string, min: number, max: number) {
   return min + (Math.abs(h) % (max - min + 1))
 }
 
-export default function Shelf() {
-  const [books, setBooks] = useState<Book[]>([])
+export default function Shelf({ mode }: { mode: ShelfMode }) {
+  const me = useMe()
+  const mine = mode.kind === 'mine'
+  const [books, setBooks] = useState<AnyBook[] | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
   const [selected, setSelected] = useState<string | null>(null)
   const [stats, setStats] = useState<{ chapters: number; words: number } | null>(null)
   const [dialog, setDialog] = useState<null | { book?: Book }>(null)
   const [opening, setOpening] = useState<string | null>(null)
+  const [missing, setMissing] = useState(false)
 
-  const load = () => db.books().then(setBooks)
+  const load = () => {
+    if (mode.kind === 'mine') return db.books().then(setBooks)
+    if (mode.kind === 'library') return db.library().then(setBooks)
+    return db.author(mode.username).then((r) => (r ? setBooks(r.books) : setMissing(true)))
+  }
   useEffect(() => {
     load()
   }, [])
 
   useEffect(() => {
     setStats(null)
-    if (!selected) return
+    if (!selected || !mine) return
     db.chapters(selected).then((cs) => setStats({ chapters: cs.length, words: cs.reduce((n, c) => n + wordCount(c.blocks), 0) }))
   }, [selected])
 
-  const shown = useMemo(() => books.filter((b) => filter === 'all' || b.kind === filter), [books, filter])
-  const sel = books.find((b) => b.id === selected)
+  const shown = useMemo(() => (books ?? []).filter((b) => filter === 'all' || b.kind === filter), [books, filter])
+  const sel = books?.find((b) => b.id === selected)
 
-  function open(b: Book) {
+  function open(b: AnyBook) {
     setOpening(b.id)
-    setTimeout(() => go(`/book/${b.id}`), 520)
+    setTimeout(() => go(mine ? `/book/${b.id}` : `/r/${b.id}`), 520)
   }
 
-  async function remove(b: Book) {
+  async function remove(b: AnyBook) {
     if (!confirm(`Delete “${b.title}” and everything inside it? This can't be undone.`)) return
     await db.deleteBook(b.id)
     setSelected(null)
     load()
   }
+
+  const brand =
+    mode.kind === 'mine' ? ['Shiori 栞', `@${me.username}'s shelf`] : mode.kind === 'library' ? ['Shiori 栞', 'Shared Library'] : [`@${mode.username}`, 'Public books']
 
   return (
     <div className={`room ${opening ? 'is-opening' : ''}`} onClick={() => setSelected(null)}>
@@ -55,21 +67,20 @@ export default function Shelf() {
       </div>
 
       <header className="room-nav" onClick={(e) => e.stopPropagation()}>
+        <button className={mode.kind === 'mine' ? 'on' : ''} onClick={() => go('/')}>
+          My shelf
+        </button>
+        <button className={mode.kind !== 'mine' ? 'on' : ''} onClick={() => go('/library')}>
+          Library
+        </button>
+        <span className="nav-sep" />
         {(['all', 'journal', 'novel'] as Filter[]).map((f) => (
-          <button key={f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>
+          <button key={f} className={`small-tab ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>
             {f === 'all' ? 'All' : f === 'journal' ? 'Journals' : 'Novels'}
           </button>
         ))}
-        <button className="logout" onClick={() => db.logout().then(() => location.reload())}>
-          Log out
-        </button>
-        <button
-          onClick={() =>
-            confirm('Log out on every device (Mac, iPad, iPhone…)? You will need the password again everywhere.') &&
-            db.logoutAll().then(() => location.reload())
-          }
-        >
-          Log out everywhere
+        <button className="logout" onClick={() => go('/account')}>
+          @{me.username}
         </button>
       </header>
 
@@ -89,6 +100,7 @@ export default function Shelf() {
             {shown.map((b, i) => {
               const h = seeded(b.id, 235, 290)
               const w = Math.min(64, Math.max(44, 34 + b.title.length * 1.6))
+              const isPublic = 'visibility' in b && b.visibility === 'public'
               return (
                 <button
                   key={b.id}
@@ -100,15 +112,16 @@ export default function Shelf() {
                   <span className="num">{String(i + 1).padStart(2, '0')}</span>
                   <span className="rule" />
                   <span className="title">{b.title || 'Untitled'}</span>
-                  <span className="kind">{b.kind === 'journal' ? 'Journal' : 'Novel'}</span>
+                  <span className="kind">{mine ? (isPublic ? '◉ Public' : b.kind === 'journal' ? 'Journal' : 'Novel') : `@${b.author}`}</span>
                 </button>
               )
             })}
-            <button className="spine ghost" style={{ height: 250, width: 50 }} onClick={() => setDialog({})} title="New book">
-              <span className="plus">+</span>
-              <span className="title">New book</span>
-            </button>
-            {/* buku dekorasi di ujung rak */}
+            {mine && (
+              <button className="spine ghost" style={{ height: 250, width: 50 }} onClick={() => setDialog({})} title="New book">
+                <span className="plus">+</span>
+                <span className="title">New book</span>
+              </button>
+            )}
             <div className="leaning" aria-hidden />
           </div>
         </div>
@@ -123,13 +136,19 @@ export default function Shelf() {
       </div>
 
       <div className="brand">
-        <strong>Shiori 栞</strong>
-        <span>Personal Library</span>
+        <strong>{brand[0]}</strong>
+        <span>{brand[1]}</span>
       </div>
 
-      {shown.length === 0 && !dialog && (
+      {books && shown.length === 0 && !dialog && (
         <p className="empty-hint">
-          {books.length === 0 ? 'Your shelf is empty. Tap + to start your first book.' : 'No books here yet.'}
+          {missing
+            ? 'This shelf does not exist.'
+            : mine
+              ? books.length === 0
+                ? 'Your shelf is empty. Tap + to start your first book.'
+                : 'No books here yet.'
+              : 'No public books yet. Make one of yours public and publish a chapter to start the library.'}
         </p>
       )}
 
@@ -137,18 +156,35 @@ export default function Shelf() {
         <div className="caption" onClick={(e) => e.stopPropagation()}>
           <h2>{sel.title || 'Untitled'}</h2>
           <p>
-            {sel.kind === 'journal' ? 'Journal' : 'Novel'}
-            {stats && ` · ${stats.chapters} ${sel.kind === 'journal' ? 'entries' : 'chapters'} · ${stats.words.toLocaleString()} words`}
+            {mine ? (
+              <>
+                {sel.kind === 'journal' ? 'Journal' : 'Novel'}
+                {stats && ` · ${stats.chapters} ${sel.kind === 'journal' ? 'entries' : 'chapters'} · ${stats.words.toLocaleString()} words`}
+                {'visibility' in sel && sel.visibility === 'public' && ' · public'}
+              </>
+            ) : (
+              <>
+                by{' '}
+                <a className="author-link" href={`#/u/${sel.author}`}>
+                  @{sel.author}
+                </a>{' '}
+                · {sel.kind === 'journal' ? 'Journal' : 'Novel'} · ♥ {sel.likes ?? 0}
+              </>
+            )}
             {sel.finished && ' · finished'}
           </p>
           <div className="caption-actions">
             <button className="primary" onClick={() => open(sel)}>
-              Open
+              {mine ? 'Open' : 'Read'}
             </button>
-            <button onClick={() => setDialog({ book: sel })}>Edit</button>
-            <button className="danger" onClick={() => remove(sel)}>
-              Delete
-            </button>
+            {mine && (
+              <>
+                <button onClick={() => setDialog({ book: sel as Book })}>Edit</button>
+                <button className="danger" onClick={() => remove(sel)}>
+                  Delete
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -179,7 +215,7 @@ function BookDialog({ book, onClose, onSaved }: { book?: Book; onClose: () => vo
     const now = Date.now()
     const b: Book = book
       ? { ...book, title: title.trim(), kind, color, finished }
-      : { id: uid(), title: title.trim(), kind, color, finished: false, createdAt: now, updatedAt: now }
+      : { id: uid(), title: title.trim(), kind, color, finished: false, createdAt: now, updatedAt: now, visibility: 'private' }
     await db.putBook(b)
     onSaved(b)
   }

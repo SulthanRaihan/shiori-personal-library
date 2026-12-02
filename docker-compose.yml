@@ -27,7 +27,9 @@ services:
     # jalan sebagai pemilik folder ./data (server.sh mengisi ini otomatis)
     user: "${SHIORI_UID:-1000}:${SHIORI_GID:-1000}"
     environment:
+      SHIORI_ADMIN_USERNAME: ${SHIORI_ADMIN_USERNAME:-admin}
       SHIORI_PASSWORD: ${SHIORI_PASSWORD:?set SHIORI_PASSWORD in .env}
+      SHIORI_QUOTA_MB: ${SHIORI_QUOTA_MB:-1024}
       SHIORI_SECRET: ${SHIORI_SECRET:?set SHIORI_SECRET in .env}
       TZ: ${TZ:-Asia/Shanghai}
     volumes:

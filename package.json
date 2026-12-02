@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "server": "node --env-file-if-exists=.env server/index.ts"
+    "server": "node --env-file-if-exists=.env server/index.ts",
+    "test": "node --test server/"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

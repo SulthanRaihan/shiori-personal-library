@@ -1,58 +1,138 @@
 import { useEffect, useState } from 'react'
-import { db, type Book, type Chapter } from './db'
-import { go } from './App'
+import { db, type PublicBook, type Chapter } from './db'
+import { go, useMe } from './App'
 import { ChapterBody } from './Reader'
 import { excerpt, fmtDate } from './BookPage'
 
-// Halaman baca-saja untuk teman yang dikirimi link. Bab berstatus "idea" tidak ikut tampil.
-export default function Shared({ token, chapterId }: { token: string; chapterId: string }) {
-  const [data, setData] = useState<{ book: Book; chapters: Chapter[] } | null | undefined>()
+type Data = { book: PublicBook; chapters: Chapter[] }
 
+function sortChapters(d: Data): Data {
+  const chapters = [...d.chapters]
+  if (d.book.kind === 'journal') chapters.sort((a, b) => a.date - b.date)
+  else chapters.sort((a, b) => a.order - b.order)
+  return { ...d, chapters }
+}
+
+// Link berbagi: siapa saja yang punya link, tanpa login
+export function SharedBook({ token, chapterId }: { token: string; chapterId: string }) {
+  const [data, setData] = useState<Data | null | undefined>()
   useEffect(() => {
-    db.shared(token).then((d) => {
-      if (!d) return setData(null)
-      const chapters = d.chapters.filter((c) => c.status !== 'idea')
-      if (d.book.kind === 'journal') chapters.sort((a, b) => a.date - b.date)
-      else chapters.sort((a, b) => a.order - b.order)
-      setData({ book: d.book, chapters })
-    }, () => setData(null))
+    db.shared(token).then((d) => setData(d ? sortChapters(d) : null), () => setData(null))
   }, [token])
+  return <BookView data={data} chapterId={chapterId} base={`/s/${token}`} imgBase={`api/share/${token}/assets`} />
+}
 
+// Buku publik milik anggota lain, dibaca dari perpustakaan bersama
+export function MemberBook({ bookId, chapterId }: { bookId: string; chapterId: string }) {
+  const me = useMe()
+  const [data, setData] = useState<Data | null | undefined>()
+  const [hidden, setHidden] = useState(false)
+  useEffect(() => {
+    db.read(bookId).then((d) => setData(d ? sortChapters(d) : null), () => setData(null))
+  }, [bookId])
+
+  async function toggleLike() {
+    if (!data) return
+    const r = await db.like(bookId, !data.book.liked)
+    setData({ ...data, book: { ...data.book, ...r } })
+  }
+  async function hide() {
+    if (!confirm('Hide this book from the shared library? The author keeps it; only others stop seeing it.')) return
+    await db.admin.setHidden(bookId, true)
+    setHidden(true)
+  }
+
+  const own = data?.book.author === me.username
+  return (
+    <BookView
+      data={data}
+      chapterId={chapterId}
+      base={`/r/${bookId}`}
+      bookId={bookId}
+      back={['← Library', '/library']}
+      extra={
+        data && (
+          <div className="book-actions">
+            {!own && (
+              <button className={`like ${data.book.liked ? 'on' : ''}`} onClick={toggleLike} aria-pressed={data.book.liked}>
+                {data.book.liked ? '♥' : '♡'} {data.book.likes}
+              </button>
+            )}
+            {own && <span className="muted small">♥ {data.book.likes} · this is your book</span>}
+            {me.isAdmin && !own && (
+              <button className="link danger-link" onClick={hide} disabled={hidden}>
+                {hidden ? 'Hidden from library' : 'Hide from library'}
+              </button>
+            )}
+          </div>
+        )
+      }
+    />
+  )
+}
+
+function BookView({
+  data,
+  chapterId,
+  base,
+  imgBase,
+  bookId,
+  back,
+  extra,
+}: {
+  data: Data | null | undefined
+  chapterId: string
+  base: string
+  imgBase?: string
+  bookId?: string
+  back?: [string, string]
+  extra?: React.ReactNode
+}) {
   if (data === undefined) return <div className="paper" />
   if (data === null)
     return (
       <div className="paper">
         <p className="muted center" style={{ paddingTop: 120 }}>
-          This link is no longer available.
+          This book is not available.
         </p>
       </div>
     )
 
   const { book, chapters } = data
   const journal = book.kind === 'journal'
-  const base = `#/s/${token}`
   const i = chapters.findIndex((c) => c.id === chapterId)
   const ch = chapters[i]
 
   if (!ch)
     return (
       <div className="paper page-enter">
-        <header className="book-head" style={{ marginTop: 60 }}>
+        <nav className="topbar">{back ? <a className="link" href={`#${back[1]}`}>{back[0]}</a> : <span />}</nav>
+        <header className="book-head">
           <div className="mini-cover" style={{ '--c': book.color } as React.CSSProperties}>
             <span>{book.title}</span>
           </div>
           <div>
-            <p className="eyebrow">{journal ? 'Journal' : 'Novel'}</p>
+            <p className="eyebrow">
+              {journal ? 'Journal' : 'Novel'} ·{' '}
+              {back ? (
+                <a className="author-link" href={`#/u/${book.author}`}>
+                  @{book.author}
+                </a>
+              ) : (
+                `@${book.author}`
+              )}
+            </p>
             <h1>{book.title}</h1>
             <p className="muted">
-              {chapters.length} {journal ? 'entries' : 'chapters'}
+              {chapters.length} {journal ? (chapters.length === 1 ? 'entry' : 'entries') : chapters.length === 1 ? 'chapter' : 'chapters'}
             </p>
+            {extra}
           </div>
         </header>
         <ol className="chapters">
           {chapters.map((c, n) => (
             <li key={c.id}>
-              <button className="chapter-main" onClick={() => go(`/s/${token}/${c.id}`)}>
+              <button className="chapter-main" onClick={() => go(`${base}/${c.id}`)}>
                 <span className="ch-num">{journal ? '' : `${n + 1}.`}</span>
                 <span className="ch-body">
                   <strong>{c.title || 'Untitled'}</strong>
@@ -71,29 +151,29 @@ export default function Shared({ token, chapterId }: { token: string; chapterId:
   return (
     <div className="paper reader page-enter">
       <nav className="topbar">
-        <a className="link" href={base}>
+        <a className="link" href={`#${base}`}>
           ← {book.title}
         </a>
         <span className="muted small">
           {i + 1} / {chapters.length}
         </span>
-        <span />
+        <span className="muted small">@{book.author}</span>
       </nav>
       <article className="sheet read">
         <p className="eyebrow center">{journal ? fmtDate(ch.date) : `Chapter ${i + 1}`}</p>
         <h1 className="read-title">{ch.title || 'Untitled'}</h1>
-        <ChapterBody ch={ch} imgBase={`api/share/${token}/assets`} />
+        <ChapterBody ch={ch} imgBase={imgBase} bookId={bookId} />
       </article>
       <footer className="read-nav">
         {prev ? (
-          <a className="link" href={`${base}/${prev.id}`}>
+          <a className="link" href={`#${base}/${prev.id}`}>
             ← {prev.title || 'Previous'}
           </a>
         ) : (
           <span />
         )}
         {next ? (
-          <a className="link" href={`${base}/${next.id}`}>
+          <a className="link" href={`#${base}/${next.id}`}>
             {next.title || 'Next'} →
           </a>
         ) : (

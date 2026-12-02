@@ -1,13 +1,18 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import Shelf from './Shelf'
 import BookPage from './BookPage'
 import Editor from './Editor'
 import Reader from './Reader'
-import Shared from './Shared'
+import { SharedBook, MemberBook } from './Shared'
 import Login from './Login'
-import { db } from './db'
+import Account from './Account'
+import Admin from './Admin'
+import { db, type Me } from './db'
 
-// Routing sederhana lewat hash: #/  #/book/:id  #/write/:id  #/read/:id  #/s/:token[/:chapterId]
+// Routing lewat hash:
+//   #/  #/library  #/u/:username  #/r/:bookId[/:chapterId]   (perlu login)
+//   #/book/:id  #/write/:id  #/read/:id  #/account  #/admin   (perlu login)
+//   #/s/:token[/:chapterId]   link berbagi (tanpa login)    #/join/:code   daftar dengan undangan
 function useRoute() {
   const [hash, setHash] = useState(location.hash)
   useEffect(() => {
@@ -19,33 +24,40 @@ function useRoute() {
     return () => removeEventListener('hashchange', on)
   }, [])
   const [, name = '', id = '', sub = ''] = hash.replace(/^#/, '').split('/')
-  return { name, id, sub }
+  return { name, id: decodeURIComponent(id), sub }
 }
 
 export const go = (path: string) => (location.hash = path)
 
+const MeContext = createContext<Me | null>(null)
+export const useMe = () => useContext(MeContext)!
+
 export default function App() {
   const { name, id, sub } = useRoute()
-  const [authed, setAuthed] = useState<boolean | null>(null)
+  const [me, setMe] = useState<Me | null | undefined>(undefined)
 
+  const refresh = () => db.me().then(setMe, () => setMe(null))
   useEffect(() => {
-    if (name === 's') return
-    db.me().then(
-      () => setAuthed(true),
-      () => setAuthed(false),
-    )
-    const out = () => setAuthed(false)
+    refresh()
+    const out = () => setMe(null)
     addEventListener('shiori:logout', out)
     return () => removeEventListener('shiori:logout', out)
-  }, [name === 's'])
+  }, [])
 
-  // Halaman berbagi terbuka untuk siapa saja yang punya link
-  if (name === 's') return <Shared key={id} token={id} chapterId={sub} />
-  if (authed === null) return <div className="room" />
-  if (!authed) return <Login onDone={() => setAuthed(true)} />
+  // Link berbagi terbuka untuk siapa saja yang punya link
+  if (name === 's') return <SharedBook key={id} token={id} chapterId={sub} />
+  if (me === undefined) return <div className="room" />
+  if (!me) return <Login invite={name === 'join' ? id : ''} onDone={refresh} />
 
-  if (name === 'book') return <BookPage key={id} bookId={id} />
-  if (name === 'write') return <Editor key={id} chapterId={id} />
-  if (name === 'read') return <Reader key={id} chapterId={id} />
-  return <Shelf />
+  let page
+  if (name === 'book') page = <BookPage key={id} bookId={id} />
+  else if (name === 'write') page = <Editor key={id} chapterId={id} />
+  else if (name === 'read') page = <Reader key={id} chapterId={id} />
+  else if (name === 'r') page = <MemberBook key={id} bookId={id} chapterId={sub} />
+  else if (name === 'library') page = <Shelf key="library" mode={{ kind: 'library' }} />
+  else if (name === 'u') page = <Shelf key={`u-${id}`} mode={{ kind: 'author', username: id }} />
+  else if (name === 'account') page = <Account onChange={refresh} />
+  else if (name === 'admin' && me.isAdmin) page = <Admin />
+  else page = <Shelf key="mine" mode={{ kind: 'mine' }} />
+  return <MeContext.Provider value={me}>{page}</MeContext.Provider>
 }

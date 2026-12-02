@@ -11,8 +11,15 @@ export type Book = {
   finished: boolean
   createdAt: number
   updatedAt: number
+  visibility?: 'private' | 'public'
+  hidden?: boolean
   shareToken?: string | null
 }
+
+// buku orang lain (atau milik sendiri) seperti tampil di perpustakaan bersama
+export type PublicBook = Pick<Book, 'id' | 'title' | 'kind' | 'color' | 'finished'> & { author: string; likes: number; liked: boolean }
+
+export type Me = { id: number; username: string; isAdmin: boolean; storageUsed: number; storageQuota: number }
 
 export type Block =
   | { id: string; type: 'text' | 'heading' | 'quote'; text: string }
@@ -28,6 +35,7 @@ export type Chapter = {
   status: ChapterStatus
   blocks: Block[]
   updatedAt: number
+  published?: boolean
 }
 
 export class AuthError extends Error {}
@@ -54,13 +62,22 @@ export const SPINE_COLORS = ['#e9b98a', '#f1d9a8', '#e8a98f', '#f3e4c2', '#c9d4b
 
 export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif']
 
-export const assetUrl = (id: string) => `api/assets/${id}`
+// gambar di buku orang lain dibuka lewat bukunya (server memeriksa buku itu publik & babnya dipublish)
+export const assetUrl = (id: string, bookId?: string) => `api/assets/${id}${bookId ? `?book=${bookId}` : ''}`
 
 export const db = {
-  me: () => call<{ ok: true }>('me'),
-  login: async (password: string) => {
-    const res = await fetch('api/login', send('POST', { password }))
-    return res.ok
+  me: () => call<Me>('me'),
+  login: async (username: string, password: string) => {
+    const res = await fetch('api/login', send('POST', { username, password }))
+    return res.ok ? null : ((await res.json().catch(() => ({}))).error ?? 'Could not log in')
+  },
+  signup: async (invite: string, username: string, password: string) => {
+    const res = await fetch('api/signup', send('POST', { invite, username, password }))
+    return res.ok ? null : ((await res.json().catch(() => ({}))).error ?? 'Could not sign up')
+  },
+  changePassword: async (current: string, next: string) => {
+    const res = await fetch('api/password', send('POST', { current, next }))
+    return res.ok ? null : ((await res.json().catch(() => ({}))).error ?? 'Could not change password')
   },
   logout: () => fetch('api/logout', { method: 'POST' }),
   logoutAll: () => fetch('api/logout-all', { method: 'POST' }),
@@ -84,7 +101,22 @@ export const db = {
   },
   deleteAsset: (id: string) => call(`assets/${id}`, { method: 'DELETE' }),
 
-  shared: (token: string) => call<{ book: Book; chapters: Chapter[] } | undefined>(`share/${token}`),
+  shared: (token: string) => call<{ book: PublicBook; chapters: Chapter[] } | undefined>(`share/${token}`),
+
+  library: () => call<PublicBook[]>('library'),
+  author: (username: string) => call<{ username: string; books: PublicBook[] } | undefined>(`u/${username}`),
+  read: (bookId: string) => call<{ book: PublicBook; chapters: Chapter[] } | undefined>(`read/${bookId}`),
+  like: (bookId: string, on: boolean) => call<{ likes: number; liked: boolean }>(`books/${bookId}/like`, { method: on ? 'POST' : 'DELETE' }),
+
+  admin: {
+    invites: () => call<{ code: string; createdAt: number; usedAt: number | null; usedBy: string | null }[]>('admin/invites'),
+    newInvite: () => call<{ code: string }>('admin/invites', { method: 'POST' }),
+    deleteInvite: (code: string) => call(`admin/invites/${code}`, { method: 'DELETE' }),
+    users: () =>
+      call<{ id: number; username: string; isAdmin: number; disabled: number; createdAt: number; books: number; storage: number }[]>('admin/users'),
+    setDisabled: (id: number, disabled: boolean) => call(`admin/users/${id}/disabled`, send('POST', { disabled })),
+    setHidden: (bookId: string, hidden: boolean) => call(`admin/books/${bookId}/hidden`, send('POST', { hidden })),
+  },
 }
 
 // Foto besar dari HP diperkecil dulu (sisi terpanjang 2400px) supaya upload cepat di internet lambat

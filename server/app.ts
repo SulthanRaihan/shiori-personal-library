@@ -1,0 +1,482 @@
+// Shiori server: perpustakaan bersama kecil. Tiap akun punya rak sendiri; buku bisa privat atau publik
+// (publik = terlihat oleh sesama pemilik akun, bukan seluruh internet). Bab baru terlihat orang lain setelah dipublish.
+import { Hono, type Context } from 'hono'
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { readFile, writeFile, unlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+export type Options = {
+  dataDir: string
+  secret: string
+  secureCookie: boolean
+  adminUsername: string
+  adminPassword: string
+  quotaBytes: number
+  loginDelay?: boolean
+}
+
+type User = { id: number; username: string; is_admin: number; disabled: number; epoch: number }
+type BookRow = { id: string; owner_id: number; data: string; visibility: string; hidden: number; share_token: string | null }
+
+export const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif'])
+const isId = (s: string) => /^[0-9a-f-]{36}$/.test(s)
+const USERNAME = /^[a-z0-9_]{3,20}$/
+
+export function openDb(dataDir: string) {
+  mkdirSync(join(dataDir, 'assets'), { recursive: true })
+  mkdirSync(join(dataDir, 'backups'), { recursive: true })
+  const db = new DatabaseSync(join(dataDir, 'shiori.db'))
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, pass_hash TEXT NOT NULL,
+      is_admin INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, epoch INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS invites (
+      code TEXT PRIMARY KEY, created_by INTEGER NOT NULL, created_at INTEGER NOT NULL,
+      used_by INTEGER, used_at INTEGER);
+    CREATE TABLE IF NOT EXISTS books (id TEXT PRIMARY KEY, data TEXT NOT NULL, share_token TEXT UNIQUE, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS chapters (id TEXT PRIMARY KEY, book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE, data TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS chapters_book ON chapters(book_id);
+    CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY, mime TEXT NOT NULL, size INTEGER NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS likes (
+      book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL, PRIMARY KEY (book_id, user_id));
+  `)
+  // migrasi dari versi satu pengguna: tambah kolom pemilik & visibilitas
+  const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name)
+  if (!cols('books').includes('owner_id')) {
+    db.exec(`ALTER TABLE books ADD COLUMN owner_id INTEGER REFERENCES users(id);
+             ALTER TABLE books ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private';
+             ALTER TABLE books ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+             CREATE INDEX IF NOT EXISTS books_owner ON books(owner_id);`)
+  }
+  if (!cols('assets').includes('owner_id')) db.exec(`ALTER TABLE assets ADD COLUMN owner_id INTEGER REFERENCES users(id)`)
+  return db
+}
+
+export function hashPassword(pw: string) {
+  const salt = randomBytes(16)
+  return `scrypt$${salt.toString('base64')}$${scryptSync(pw, salt, 32).toString('base64')}`
+}
+function checkPassword(pw: string, stored: string) {
+  const [, salt, hash] = stored.split('$')
+  if (!salt || !hash) return false
+  const a = scryptSync(pw, Buffer.from(salt, 'base64'), 32)
+  const b = Buffer.from(hash, 'base64')
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+// hash palsu supaya login username yang tidak ada butuh waktu yang sama (tidak membocorkan username mana yang terdaftar)
+const DUMMY_HASH = hashPassword(randomBytes(8).toString('hex'))
+
+export function createApp(opts: Options) {
+  const db = openDb(opts.dataDir)
+  const ASSETS = join(opts.dataDir, 'assets')
+
+  // Akun admin pertama dari .env; buku lama (versi satu pengguna) jadi milik admin
+  if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) {
+    if (!USERNAME.test(opts.adminUsername)) throw new Error('SHIORI_ADMIN_USERNAME: 3-20 chars, a-z 0-9 _')
+    db.prepare('INSERT INTO users (username, pass_hash, is_admin, created_at) VALUES (?, ?, 1, ?)').run(
+      opts.adminUsername,
+      hashPassword(opts.adminPassword),
+      Date.now(),
+    )
+  }
+  const admin = db.prepare('SELECT id FROM users WHERE is_admin = 1 ORDER BY id LIMIT 1').get() as { id: number }
+  db.prepare('UPDATE books SET owner_id = ? WHERE owner_id IS NULL').run(admin.id)
+  db.prepare('UPDATE assets SET owner_id = ? WHERE owner_id IS NULL').run(admin.id)
+
+  // ── sesi: cookie "userId.kedaluwarsa.epoch.tanda-tangan". Epoch per akun → "log out everywhere" ──
+  const sign = (v: string) => createHmac('sha256', opts.secret).update(v).digest('base64url')
+  function currentUser(c: Context): User | null {
+    const [uid, exp, ep, sig] = (getCookie(c, 'shiori_session') ?? '').split('.')
+    if (!uid || !exp || !ep || !sig || Number(exp) < Date.now()) return null
+    const a = Buffer.from(sig)
+    const b = Buffer.from(sign(`${uid}.${exp}.${ep}`))
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null
+    const u = db.prepare('SELECT id, username, is_admin, disabled, epoch FROM users WHERE id = ?').get(Number(uid)) as User | undefined
+    return u && !u.disabled && String(u.epoch) === ep ? u : null
+  }
+  function startSession(c: Context, u: { id: number; epoch: number }) {
+    const payload = `${u.id}.${Date.now() + 90 * 864e5}.${u.epoch}`
+    setCookie(c, 'shiori_session', `${payload}.${sign(payload)}`, {
+      httpOnly: true,
+      sameSite: 'Lax',
+      secure: opts.secureCookie,
+      path: '/',
+      maxAge: 90 * 86400,
+    })
+  }
+
+  // ── bantuan data ──
+  const bookRow = (id: string) =>
+    db.prepare('SELECT id, owner_id, data, visibility, hidden, share_token FROM books WHERE id = ?').get(id) as BookRow | undefined
+  const author = (id: number) => (db.prepare('SELECT username FROM users WHERE id = ?').get(id) as { username: string } | undefined)?.username ?? '?'
+  const likeInfo = (bookId: string, userId: number) => ({
+    likes: (db.prepare('SELECT COUNT(*) n FROM likes WHERE book_id = ?').get(bookId) as { n: number }).n,
+    liked: !!db.prepare('SELECT 1 FROM likes WHERE book_id = ? AND user_id = ?').get(bookId, userId),
+  })
+  // versi lengkap untuk pemilik
+  const ownBook = (r: BookRow) => ({ ...JSON.parse(r.data), id: r.id, visibility: r.visibility, hidden: !!r.hidden, shareToken: r.share_token })
+  // versi untuk pembaca lain: tanpa token berbagi
+  const publicBook = (r: BookRow, viewerId: number) => {
+    const d = JSON.parse(r.data)
+    return { id: r.id, title: d.title, kind: d.kind, color: d.color, finished: !!d.finished, author: author(r.owner_id), ...likeInfo(r.id, viewerId) }
+  }
+  const publishedChapters = (bookId: string) =>
+    (db.prepare(`SELECT data FROM chapters WHERE book_id = ? AND json_extract(data, '$.published') = 1`).all(bookId) as { data: string }[]).map(
+      (r) => JSON.parse(r.data),
+    )
+  // buku publik yang boleh dilihat sesama anggota
+  const isVisiblePublic = (r: BookRow) =>
+    r.visibility === 'public' && !r.hidden && !(db.prepare('SELECT disabled FROM users WHERE id = ?').get(r.owner_id) as { disabled: number }).disabled
+
+  async function removeAsset(id: string) {
+    if (!isId(id)) return
+    db.prepare('DELETE FROM assets WHERE id = ?').run(id)
+    await unlink(join(ASSETS, id)).catch(() => {})
+  }
+  async function removeAssetsOf(ch: { blocks?: { type: string; assetId?: string }[] }, ownerId: number) {
+    for (const b of ch.blocks ?? [])
+      if (b.type === 'image' && b.assetId && db.prepare('SELECT 1 FROM assets WHERE id = ? AND owner_id = ?').get(b.assetId, ownerId))
+        await removeAsset(b.assetId)
+  }
+  async function sendAsset(c: Context, id: string) {
+    const row = db.prepare('SELECT mime FROM assets WHERE id = ?').get(id) as { mime: string } | undefined
+    if (!row || !IMAGE_TYPES.has(row.mime)) return c.notFound()
+    const body = await readFile(join(ASSETS, id))
+    return c.body(body, 200, { 'Content-Type': row.mime, 'Cache-Control': 'private, max-age=31536000, immutable' })
+  }
+  // gambar boleh dibuka orang lain hanya kalau dipakai di bab yang dipublish dari buku yang boleh mereka lihat
+  const usedInPublished = (bookId: string, assetId: string) =>
+    !!db.prepare(`SELECT 1 FROM chapters WHERE book_id = ? AND json_extract(data, '$.published') = 1 AND instr(data, ?) > 0`).get(bookId, assetId)
+
+  const app = new Hono()
+  app.use('*', async (c, next) => {
+    await next()
+    c.header('X-Content-Type-Options', 'nosniff')
+    c.header('X-Frame-Options', 'DENY')
+    c.header('Referrer-Policy', 'no-referrer')
+  })
+
+  const api = new Hono<{ Variables: { user: User } }>()
+
+  // ── login, daftar ──
+  const failures = new Map<string, number>()
+  const slow = (key: string) =>
+    opts.loginDelay === false ? Promise.resolve() : new Promise((r) => setTimeout(r, Math.min(5000, 300 * 2 ** (failures.get(key) ?? 0))))
+
+  api.post('/login', async (c) => {
+    const { username = '', password = '' } = await c.req.json<Record<string, string>>().catch(() => ({}) as Record<string, string>)
+    const name = String(username).trim().toLowerCase()
+    await slow(name)
+    const u = db.prepare('SELECT id, pass_hash, disabled, epoch FROM users WHERE username = ?').get(name) as
+      | { id: number; pass_hash: string; disabled: number; epoch: number }
+      | undefined
+    const ok = checkPassword(String(password), u?.pass_hash ?? DUMMY_HASH) && u && !u.disabled
+    if (!ok) {
+      failures.set(name, Math.min((failures.get(name) ?? 0) + 1, 6))
+      return c.json({ error: 'Wrong username or password' }, 401)
+    }
+    failures.delete(name)
+    startSession(c, u)
+    return c.json({ ok: true })
+  })
+
+  api.post('/signup', async (c) => {
+    const { invite = '', username = '', password = '' } = await c.req.json<Record<string, string>>().catch(() => ({}) as Record<string, string>)
+    const name = String(username).trim().toLowerCase()
+    await slow('signup')
+    const inv = db.prepare('SELECT code FROM invites WHERE code = ? AND used_by IS NULL').get(String(invite).trim()) as { code: string } | undefined
+    if (!inv) {
+      failures.set('signup', Math.min((failures.get('signup') ?? 0) + 1, 6))
+      return c.json({ error: 'This invite code is not valid or was already used' }, 400)
+    }
+    if (!USERNAME.test(name)) return c.json({ error: 'Username: 3–20 characters, lowercase letters, numbers or _' }, 400)
+    if (String(password).length < 8) return c.json({ error: 'Password needs at least 8 characters' }, 400)
+    if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(name)) return c.json({ error: 'That username is taken' }, 409)
+    db.exec('BEGIN')
+    try {
+      const res = db.prepare('INSERT INTO users (username, pass_hash, created_at) VALUES (?, ?, ?)').run(name, hashPassword(String(password)), Date.now())
+      const used = db.prepare('UPDATE invites SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL').run(res.lastInsertRowid, Date.now(), inv.code)
+      if (used.changes !== 1) throw new Error('invite race')
+      db.exec('COMMIT')
+      failures.delete('signup')
+      startSession(c, { id: Number(res.lastInsertRowid), epoch: 1 })
+      return c.json({ ok: true })
+    } catch {
+      db.exec('ROLLBACK')
+      return c.json({ error: 'This invite code is not valid or was already used' }, 400)
+    }
+  })
+
+  api.post('/logout', (c) => {
+    deleteCookie(c, 'shiori_session', { path: '/' })
+    return c.json({ ok: true })
+  })
+
+  // ── link berbagi (tanpa login, hanya bab yang dipublish) ──
+  const sharedRow = (token: string) =>
+    db.prepare('SELECT id, owner_id, data, visibility, hidden, share_token FROM books WHERE share_token = ?').get(token) as BookRow | undefined
+  api.get('/share/:token', (c) => {
+    const r = sharedRow(c.req.param('token'))
+    if (!r || r.hidden) return c.json({ error: 'Not found' }, 404)
+    const d = JSON.parse(r.data)
+    return c.json({ book: { id: r.id, title: d.title, kind: d.kind, color: d.color, author: author(r.owner_id) }, chapters: publishedChapters(r.id) })
+  })
+  api.get('/share/:token/assets/:id', async (c) => {
+    const r = sharedRow(c.req.param('token'))
+    const id = c.req.param('id')
+    if (!r || r.hidden || !isId(id) || !usedInPublished(r.id, id)) return c.notFound()
+    return sendAsset(c, id)
+  })
+
+  // ── semua di bawah ini butuh login ──
+  api.use('*', async (c, next) => {
+    const u = currentUser(c)
+    if (!u) return c.json({ error: 'Login required' }, 401)
+    c.set('user', u)
+    await next()
+  })
+  const me = (c: Context<{ Variables: { user: User } }>) => c.get('user')
+
+  api.get('/me', (c) => {
+    const u = me(c)
+    const used = (db.prepare('SELECT COALESCE(SUM(size), 0) n FROM assets WHERE owner_id = ?').get(u.id) as { n: number }).n
+    return c.json({ id: u.id, username: u.username, isAdmin: !!u.is_admin, storageUsed: used, storageQuota: opts.quotaBytes })
+  })
+  api.post('/logout-all', (c) => {
+    db.prepare('UPDATE users SET epoch = epoch + 1 WHERE id = ?').run(me(c).id)
+    deleteCookie(c, 'shiori_session', { path: '/' })
+    return c.json({ ok: true })
+  })
+  api.post('/password', async (c) => {
+    const { current = '', next = '' } = await c.req.json<Record<string, string>>().catch(() => ({}) as Record<string, string>)
+    const u = me(c)
+    await slow(u.username)
+    const row = db.prepare('SELECT pass_hash FROM users WHERE id = ?').get(u.id) as { pass_hash: string }
+    if (!checkPassword(String(current), row.pass_hash)) {
+      failures.set(u.username, Math.min((failures.get(u.username) ?? 0) + 1, 6))
+      return c.json({ error: 'Current password is wrong' }, 400)
+    }
+    if (String(next).length < 8) return c.json({ error: 'New password needs at least 8 characters' }, 400)
+    // password baru → semua sesi lama berakhir, sesi ini diperbarui
+    db.prepare('UPDATE users SET pass_hash = ?, epoch = epoch + 1 WHERE id = ?').run(hashPassword(String(next)), u.id)
+    startSession(c, { id: u.id, epoch: u.epoch + 1 })
+    return c.json({ ok: true })
+  })
+
+  // ── rak sendiri ──
+  api.get('/books', (c) =>
+    c.json((db.prepare('SELECT id, owner_id, data, visibility, hidden, share_token FROM books WHERE owner_id = ?').all(me(c).id) as BookRow[]).map(ownBook)),
+  )
+  api.get('/books/:id', (c) => {
+    const r = bookRow(c.req.param('id'))
+    return r && r.owner_id === me(c).id ? c.json(ownBook(r)) : c.json(null, 404)
+  })
+  api.put('/books/:id', async (c) => {
+    const id = c.req.param('id')
+    const body = await c.req.json()
+    const { shareToken: _s, visibility, hidden: _h, id: bodyId, ...data } = body
+    if (!isId(id) || bodyId !== id) return c.json({ error: 'Bad id' }, 400)
+    const vis = visibility === 'public' ? 'public' : 'private'
+    const existing = bookRow(id)
+    if (existing && existing.owner_id !== me(c).id) return c.json({ error: 'Not found' }, 404)
+    data.id = id
+    if (existing) db.prepare('UPDATE books SET data = ?, visibility = ? WHERE id = ?').run(JSON.stringify(data), vis, id)
+    else
+      db.prepare('INSERT INTO books (id, data, created_at, owner_id, visibility) VALUES (?, ?, ?, ?, ?)').run(
+        id,
+        JSON.stringify(data),
+        Date.now(),
+        me(c).id,
+        vis,
+      )
+    return c.json({ ok: true })
+  })
+  api.delete('/books/:id', async (c) => {
+    const r = bookRow(c.req.param('id'))
+    if (!r || r.owner_id !== me(c).id) return c.json({ error: 'Not found' }, 404)
+    for (const ch of db.prepare('SELECT data FROM chapters WHERE book_id = ?').all(r.id) as { data: string }[])
+      await removeAssetsOf(JSON.parse(ch.data), r.owner_id)
+    db.prepare('DELETE FROM books WHERE id = ?').run(r.id)
+    return c.json({ ok: true })
+  })
+  api.post('/books/:id/share', (c) => {
+    const r = bookRow(c.req.param('id'))
+    if (!r || r.owner_id !== me(c).id) return c.json({ error: 'Not found' }, 404)
+    const token = randomBytes(16).toString('base64url')
+    db.prepare('UPDATE books SET share_token = ? WHERE id = ?').run(token, r.id)
+    return c.json({ shareToken: token })
+  })
+  api.delete('/books/:id/share', (c) => {
+    const r = bookRow(c.req.param('id'))
+    if (!r || r.owner_id !== me(c).id) return c.json({ error: 'Not found' }, 404)
+    db.prepare('UPDATE books SET share_token = NULL WHERE id = ?').run(r.id)
+    return c.json({ shareToken: null })
+  })
+
+  // bab milik sendiri
+  api.get('/books/:id/chapters', (c) => {
+    const r = bookRow(c.req.param('id'))
+    if (!r || r.owner_id !== me(c).id) return c.json([], 404)
+    return c.json((db.prepare('SELECT data FROM chapters WHERE book_id = ?').all(r.id) as { data: string }[]).map((x) => JSON.parse(x.data)))
+  })
+  const chapterOwned = (id: string, userId: number) =>
+    db.prepare('SELECT c.data, c.book_id FROM chapters c JOIN books b ON b.id = c.book_id WHERE c.id = ? AND b.owner_id = ?').get(id, userId) as
+      | { data: string; book_id: string }
+      | undefined
+  api.get('/chapters/:id', (c) => {
+    const row = chapterOwned(c.req.param('id'), me(c).id)
+    return row ? c.json(JSON.parse(row.data)) : c.json(null, 404)
+  })
+  api.put('/chapters/:id', async (c) => {
+    const id = c.req.param('id')
+    const ch = await c.req.json()
+    const u = me(c)
+    if (!isId(id) || ch.id !== id || !isId(ch.bookId)) return c.json({ error: 'Bad id' }, 400)
+    const book = bookRow(ch.bookId)
+    if (!book || book.owner_id !== u.id) return c.json({ error: 'Not found' }, 404)
+    // id bab yang sudah ada harus milik sendiri juga (tidak boleh "mengambil alih" bab orang lain)
+    const exists = db.prepare('SELECT book_id FROM chapters WHERE id = ?').get(id) as { book_id: string } | undefined
+    if (exists && bookRow(exists.book_id)?.owner_id !== u.id) return c.json({ error: 'Not found' }, 404)
+    ch.published = ch.published === true
+    db.prepare('INSERT INTO chapters (id, book_id, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, book_id = excluded.book_id').run(
+      id,
+      ch.bookId,
+      JSON.stringify(ch),
+    )
+    return c.json({ ok: true })
+  })
+  api.delete('/chapters/:id', async (c) => {
+    const u = me(c)
+    const row = chapterOwned(c.req.param('id'), u.id)
+    if (!row) return c.json({ error: 'Not found' }, 404)
+    await removeAssetsOf(JSON.parse(row.data), u.id)
+    db.prepare('DELETE FROM chapters WHERE id = ?').run(c.req.param('id'))
+    return c.json({ ok: true })
+  })
+
+  // gambar
+  api.put('/assets/:id', async (c) => {
+    const id = c.req.param('id')
+    const u = me(c)
+    const mime = (c.req.header('content-type') ?? '').split(';')[0].trim().toLowerCase()
+    if (!isId(id) || !IMAGE_TYPES.has(mime)) return c.json({ error: 'Only JPG, PNG, WebP, GIF, HEIC or AVIF images' }, 415)
+    if (db.prepare('SELECT 1 FROM assets WHERE id = ?').get(id)) return c.json({ error: 'Exists' }, 409)
+    const buf = Buffer.from(await c.req.arrayBuffer())
+    if (buf.length > 20 * 1024 * 1024) return c.json({ error: 'Image is larger than 20 MB' }, 413)
+    const used = (db.prepare('SELECT COALESCE(SUM(size), 0) n FROM assets WHERE owner_id = ?').get(u.id) as { n: number }).n
+    if (used + buf.length > opts.quotaBytes) return c.json({ error: 'Your storage is full' }, 413)
+    await writeFile(join(ASSETS, id), buf)
+    db.prepare('INSERT INTO assets (id, mime, size, created_at, owner_id) VALUES (?, ?, ?, ?, ?)').run(id, mime, buf.length, Date.now(), u.id)
+    return c.json({ ok: true })
+  })
+  api.get('/assets/:id', async (c) => {
+    const id = c.req.param('id')
+    const u = me(c)
+    if (!isId(id)) return c.notFound()
+    const a = db.prepare('SELECT owner_id FROM assets WHERE id = ?').get(id) as { owner_id: number } | undefined
+    if (!a) return c.notFound()
+    if (a.owner_id === u.id) return sendAsset(c, id)
+    // gambar orang lain: hanya lewat bukunya yang publik, ?book=<id>
+    const r = bookRow(c.req.query('book') ?? '')
+    if (r && r.owner_id === a.owner_id && isVisiblePublic(r) && usedInPublished(r.id, id)) return sendAsset(c, id)
+    return c.notFound()
+  })
+  api.delete('/assets/:id', async (c) => {
+    const id = c.req.param('id')
+    if (db.prepare('SELECT 1 FROM assets WHERE id = ? AND owner_id = ?').get(id, me(c).id)) await removeAsset(id)
+    return c.json({ ok: true })
+  })
+
+  // ── perpustakaan bersama ──
+  const PUBLIC_BOOKS = `SELECT b.id, b.owner_id, b.data, b.visibility, b.hidden, b.share_token FROM books b JOIN users u ON u.id = b.owner_id
+    WHERE b.visibility = 'public' AND b.hidden = 0 AND u.disabled = 0
+      AND EXISTS (SELECT 1 FROM chapters c WHERE c.book_id = b.id AND json_extract(c.data, '$.published') = 1)`
+  api.get('/library', (c) => {
+    const rows = db.prepare(`${PUBLIC_BOOKS} ORDER BY b.created_at DESC`).all() as BookRow[]
+    return c.json(rows.map((r) => publicBook(r, me(c).id)))
+  })
+  api.get('/u/:username', (c) => {
+    const u = db.prepare('SELECT id, username FROM users WHERE username = ? AND disabled = 0').get(c.req.param('username')) as
+      | { id: number; username: string }
+      | undefined
+    if (!u) return c.json(null, 404)
+    const rows = db.prepare(`${PUBLIC_BOOKS} AND b.owner_id = ? ORDER BY b.created_at DESC`).all(u.id) as BookRow[]
+    return c.json({ username: u.username, books: rows.map((r) => publicBook(r, me(c).id)) })
+  })
+  api.get('/read/:bookId', (c) => {
+    const r = bookRow(c.req.param('bookId'))
+    if (!r || !isVisiblePublic(r)) return c.json(null, 404)
+    const chapters = publishedChapters(r.id)
+    if (!chapters.length) return c.json(null, 404)
+    return c.json({ book: publicBook(r, me(c).id), chapters })
+  })
+  api.post('/books/:id/like', (c) => {
+    const r = bookRow(c.req.param('id'))
+    const u = me(c)
+    if (!r || !isVisiblePublic(r) || r.owner_id === u.id) return c.json({ error: 'Not found' }, 404)
+    db.prepare('INSERT OR IGNORE INTO likes (book_id, user_id, created_at) VALUES (?, ?, ?)').run(r.id, u.id, Date.now())
+    return c.json(likeInfo(r.id, u.id))
+  })
+  api.delete('/books/:id/like', (c) => {
+    const id = c.req.param('id')
+    db.prepare('DELETE FROM likes WHERE book_id = ? AND user_id = ?').run(id, me(c).id)
+    return c.json(likeInfo(id, me(c).id))
+  })
+
+  // ── admin ──
+  const adminOnly = new Hono<{ Variables: { user: User } }>()
+  adminOnly.use('*', async (c, next) => (c.get('user').is_admin ? next() : c.json({ error: 'Admins only' }, 403)))
+  adminOnly.get('/invites', (c) =>
+    c.json(
+      db
+        .prepare(
+          `SELECT i.code, i.created_at createdAt, i.used_at usedAt, u.username usedBy FROM invites i LEFT JOIN users u ON u.id = i.used_by ORDER BY i.created_at DESC`,
+        )
+        .all(),
+    ),
+  )
+  adminOnly.post('/invites', (c) => {
+    const code = randomBytes(9).toString('base64url')
+    db.prepare('INSERT INTO invites (code, created_by, created_at) VALUES (?, ?, ?)').run(code, c.get('user').id, Date.now())
+    return c.json({ code })
+  })
+  adminOnly.delete('/invites/:code', (c) => {
+    db.prepare('DELETE FROM invites WHERE code = ? AND used_by IS NULL').run(c.req.param('code'))
+    return c.json({ ok: true })
+  })
+  adminOnly.get('/users', (c) =>
+    c.json(
+      db
+        .prepare(
+          `SELECT u.id, u.username, u.is_admin isAdmin, u.disabled, u.created_at createdAt,
+             (SELECT COUNT(*) FROM books b WHERE b.owner_id = u.id) books,
+             (SELECT COALESCE(SUM(size), 0) FROM assets a WHERE a.owner_id = u.id) storage
+           FROM users u ORDER BY u.id`,
+        )
+        .all(),
+    ),
+  )
+  adminOnly.post('/users/:id/disabled', async (c) => {
+    const { disabled } = await c.req.json<{ disabled: boolean }>()
+    const id = Number(c.req.param('id'))
+    if (id === c.get('user').id) return c.json({ error: "You can't disable yourself" }, 400)
+    db.prepare('UPDATE users SET disabled = ?, epoch = epoch + 1 WHERE id = ? AND is_admin = 0').run(disabled ? 1 : 0, id)
+    return c.json({ ok: true })
+  })
+  adminOnly.post('/books/:id/hidden', async (c) => {
+    const { hidden } = await c.req.json<{ hidden: boolean }>()
+    db.prepare('UPDATE books SET hidden = ? WHERE id = ?').run(hidden ? 1 : 0, c.req.param('id'))
+    return c.json({ ok: true })
+  })
+  api.route('/admin', adminOnly)
+
+  app.route('/api', api)
+  return { app, db }
+}
