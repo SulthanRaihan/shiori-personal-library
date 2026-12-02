@@ -503,3 +503,24 @@ a.link { text-decoration: none; }
 .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 10px 18px;
   border-radius: 99px; font-size: 14px; z-index: 40; box-shadow: 0 10px 30px rgba(0,0,0,.25); animation: toastin .3s cubic-bezier(.2,.8,.2,1); }
 @keyframes toastin { from { opacity: 0; transform: translate(-50%, 10px) } }
+
+/* mode draft / revisi */
+.editor-status { display: flex; align-items: center; gap: 10px; }
+.mode-seg button { padding: 3px 10px; font-size: 12px; }
+.editor.draft .sheet .block-wrap { transition: opacity .35s ease; }
+.editor.draft .sheet:focus-within .block-wrap:not(:focus-within) { opacity: .32; }
+.repeated { max-width: 680px; margin: 0 auto 14px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.repeated button { border: 1px solid #f0d9a4; background: #fdf3da; border-radius: 99px; padding: 3px 10px; font-size: 13px; color: #7a5a1e; }
+.repeated button span { opacity: .6; font-size: 11px; }
+.repeated button:hover { background: #f8e6b8; }
+.resume-banner { position: relative; max-width: 680px; margin: 0 auto 18px; padding: 12px 40px 12px 16px; background: #eef0fb; border: 1px solid #d7dcf5;
+  border-radius: 12px; animation: rise-in .4s cubic-bezier(.2,.8,.2,1); }
+.resume-banner p { margin: 2px 0 0; font-family: var(--serif); font-size: 16px; line-height: 1.5; color: #2f3566; white-space: pre-wrap; }
+.resume-label { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #5b65b8; }
+.resume-banner .icon { position: absolute; top: 8px; right: 10px; border: 0; background: none; font-size: 18px; color: #7b83c4; }
+.resume-input { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 10px 12px; outline: none; resize: vertical; font-family: var(--serif); font-size: 15px; line-height: 1.5; }
+.resume-input:focus { border-color: var(--accent); }
+@media (max-width: 720px) {
+  .editor .topbar { flex-wrap: wrap; }
+  .editor-status { order: 3; width: 100%; justify-content: space-between; }
+}

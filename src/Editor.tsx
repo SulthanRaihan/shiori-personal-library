@@ -3,6 +3,7 @@ import { db, uid, wordCount, IMAGE_TYPES, type Block, type Chapter } from './db'
 import { go } from './App'
 import { AssetImage } from './AssetImage'
 import History from './History'
+import { repeatedWords } from './repeated'
 
 type TextType = 'text' | 'heading' | 'quote'
 
@@ -16,6 +17,10 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   const fileInput = useRef<HTMLInputElement>(null)
   const insertAt = useRef(0)
   const [history, setHistory] = useState(false)
+  const [note, setNote] = useState<string | null>(null) // banner "lanjut dari sini"
+  const [leaving, setLeaving] = useState<string | null>(null) // tujuan saat menanyakan catatan
+  const edited = useRef(false)
+  const hunt = useRef<Record<string, number>>({})
   const [toast, setToast] = useState('')
   const toastTimer = useRef<number>(0)
   const say = (msg: string) => {
@@ -25,7 +30,11 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   }
 
   useEffect(() => {
-    db.chapter(chapterId).then((c) => (c ? setCh(c) : go('/')))
+    db.chapter(chapterId).then((c) => {
+      if (!c) return go('/')
+      setCh(c)
+      if (c.resumeNote?.trim()) setNote(c.resumeNote)
+    })
   }, [chapterId])
 
   // Autosave: simpan ~0.8 detik setelah berhenti mengetik, dan saat keluar halaman
@@ -41,7 +50,8 @@ export default function Editor({ chapterId }: { chapterId: string }) {
     }
   }, [])
 
-  function update(fn: (c: Chapter) => Chapter) {
+  function update(fn: (c: Chapter) => Chapter, content = true) {
+    if (content) edited.current = true
     setCh((prev) => {
       if (!prev) return prev
       const next = { ...fn(prev), updatedAt: Date.now() }
@@ -57,6 +67,50 @@ export default function Editor({ chapterId }: { chapterId: string }) {
 
   if (!ch) return null
   const blocks = ch.blocks
+  const mode = ch.mode ?? 'draft'
+  const repeated = mode === 'revise' ? repeatedWords(blocks) : []
+
+  // Draft -> Revisi: simpan snapshot dulu supaya versi draft selalu bisa dilihat lagi
+  async function switchMode(next: 'draft' | 'revise') {
+    if (next === mode) return
+    if (next === 'revise') {
+      await flush()
+      await db.saveSnapshot(ch!.id, '', 'beforeRevise')
+      say('Draft saved as a snapshot. Revising now.')
+    }
+    update((c) => ({ ...c, mode: next }), false)
+  }
+
+  // Keluar dari editor: kalau tadi menulis, tanya mau lanjut dari mana besok
+  function leave(path: string) {
+    if (edited.current) setLeaving(path)
+    else (flush(), go(path))
+  }
+  async function finishLeave(text: string | null) {
+    const path = leaving!
+    if (text !== null) update((c) => ({ ...c, resumeNote: text.trim() }), false)
+    await flush()
+    go(path)
+  }
+  function closeNote() {
+    setNote(null)
+    update((c) => ({ ...c, resumeNote: '' }), false)
+  }
+
+  // Klik kata berulang: pilih kemunculan berikutnya di tulisan
+  function findWord(word: string) {
+    const areas = [...document.querySelectorAll<HTMLTextAreaElement>('.sheet .block-wrap textarea')]
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu')
+    const hits: [HTMLTextAreaElement, number][] = []
+    for (const a of areas) for (const m of a.value.matchAll(re)) hits.push([a, m.index!])
+    if (!hits.length) return
+    const n = (hunt.current[word] ?? -1) + 1
+    hunt.current[word] = n % hits.length
+    const [a, at] = hits[n % hits.length]
+    a.focus()
+    a.setSelectionRange(at, at + word.length)
+    a.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
 
   function insert(index: number, block: Block) {
     setBlocks((b) => [...b.slice(0, index), block, ...b.slice(index)])
@@ -111,23 +165,55 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   }
 
   return (
-    <div className="paper editor page-enter">
+    <div className={`paper editor ${mode} page-enter`}>
       <nav className="topbar sticky">
-        <button className="link" onClick={() => (flush(), go(`/book/${ch.bookId}`))}>
+        <button className="link" onClick={() => leave(`/book/${ch.bookId}`)}>
           ← Book
         </button>
-        <span className="muted small">
-          {wordCount(blocks).toLocaleString()} words · {saved ? 'Saved' : 'Saving…'}
+        <span className="editor-status">
+          <span className="seg small-seg mode-seg">
+            <button className={mode === 'draft' ? 'on' : ''} onClick={() => switchMode('draft')} title="Write freely: no spell check, no word count">
+              Draft
+            </button>
+            <button className={mode === 'revise' ? 'on' : ''} onClick={() => switchMode('revise')} title="Polish: spell check, word count, repeated words">
+              Revise
+            </button>
+          </span>
+          <span className="muted small">
+            {mode === 'revise' && `${wordCount(blocks).toLocaleString()} words · `}
+            {saved ? 'Saved' : 'Saving…'}
+          </span>
         </span>
         <span className="topbar-right">
           <button className="link" onClick={() => setHistory(true)}>
             History
           </button>
-          <button className="link" onClick={() => (flush(), go(`/read/${ch.id}`))}>
+          <button className="link" onClick={() => leave(`/read/${ch.id}`)}>
             Read
           </button>
         </span>
       </nav>
+
+      {note && (
+        <div className="resume-banner">
+          <span className="resume-label">Pick up from here</span>
+          <p>{note}</p>
+          <button className="icon" onClick={closeNote} title="Done, hide this note">
+            ×
+          </button>
+        </div>
+      )}
+
+      {repeated.length > 0 && (
+        <div className="repeated">
+          <span className="muted small">Used often:</span>
+          {repeated.map(([w, n]) => (
+            <button key={w} onClick={() => findWord(w)} title="Show the next place this word appears">
+              {w} <span>×{n}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       <article
         className="sheet"
@@ -144,6 +230,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
           value={ch.title}
           onChange={(title) => update((c) => ({ ...c, title }))}
           onEnter={() => blocks[0] && setFocusId(blocks[0].id)}
+          spellCheck={mode === 'revise'}
         />
 
         <Inserter onPick={(t) => pick(t, 0)} />
@@ -185,6 +272,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
               }}
               onBackspaceEmpty={() => i > 0 && removeBlock(b.id, true)}
               onPasteImages={(files) => addImages(files, i + 1)}
+              spellCheck={mode === 'revise'}
             />
             <Inserter onPick={(t) => pick(t, i + 1)} />
           </div>
@@ -214,6 +302,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
         />
       )}
       {toast && <div className="toast">{toast}</div>}
+      {leaving && <ResumePrompt initial={ch.resumeNote ?? ''} onDone={finishLeave} />}
 
       <input
         ref={fileInput}
@@ -280,7 +369,9 @@ function BlockView({
   onSplit,
   onBackspaceEmpty,
   onPasteImages,
+  spellCheck,
 }: {
+  spellCheck: boolean
   block: Block
   focus: 'start' | 'end' | null
   onFocused: () => void
@@ -308,7 +399,43 @@ function BlockView({
       onSplit={onSplit}
       onBackspaceEmpty={onBackspaceEmpty}
       onPasteImages={onPasteImages}
+      spellCheck={spellCheck}
     />
+  )
+}
+
+// Ditanya saat keluar: "Besok lanjut dari mana?"
+function ResumePrompt({ initial, onDone }: { initial: string; onDone: (text: string | null) => void }) {
+  const [text, setText] = useState(initial)
+  return (
+    <div className="scrim" onClick={() => onDone(null)}>
+      <form
+        className="dialog"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault()
+          onDone(text)
+        }}
+      >
+        <h3>Where to pick up next time?</h3>
+        <textarea
+          autoFocus
+          rows={3}
+          className="resume-input"
+          placeholder="e.g. Mina finally opens the letter. Start with her hands shaking."
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          maxLength={500}
+        />
+        <p className="hint">Optional. It shows at the top of this chapter next time you open it.</p>
+        <div className="dialog-actions">
+          <button type="button" onClick={() => onDone(null)}>
+            Skip
+          </button>
+          <button className="primary">Save note</button>
+        </div>
+      </form>
+    </div>
   )
 }
 
@@ -324,12 +451,19 @@ function AutoText(props: {
   onSplit?: (before: string, after: string) => void
   onBackspaceEmpty?: () => void
   onPasteImages?: (files: File[]) => void
+  spellCheck?: boolean
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
     const el = ref.current!
-    el.style.height = 'auto'
-    el.style.height = el.scrollHeight + 'px'
+    const fit = () => {
+      el.style.height = 'auto'
+      el.style.height = el.scrollHeight + 'px'
+    }
+    fit()
+    // hitung ulang saat lebar layar berubah (HP diputar, jendela diubah)
+    addEventListener('resize', fit)
+    return () => removeEventListener('resize', fit)
   }, [props.value])
   useEffect(() => {
     if (!props.focus) return
@@ -345,6 +479,8 @@ function AutoText(props: {
       ref={ref}
       rows={1}
       className={`autotext ${props.className}`}
+      spellCheck={props.spellCheck ?? false}
+      autoCorrect={props.spellCheck ? 'on' : 'off'}
       placeholder={props.placeholder}
       value={props.value}
       onChange={(e) => props.onChange(e.target.value)}

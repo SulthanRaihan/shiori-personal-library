@@ -45,6 +45,8 @@ export type Chapter = {
   blocks: Block[]
   updatedAt: number
   published?: boolean
+  mode?: 'draft' | 'revise'
+  resumeNote?: string
 }
 
 export class AuthError extends Error {}
@@ -113,7 +115,8 @@ export const db = {
   shared: (token: string) => call<{ book: PublicBook; chapters: Chapter[] } | undefined>(`share/${token}`),
 
   snapshots: (chapterId: string) => call<Snapshot[]>(`chapters/${chapterId}/snapshots`),
-  saveSnapshot: (chapterId: string, name = '') => call<{ id: string }>(`chapters/${chapterId}/snapshots`, send('POST', { name })),
+  saveSnapshot: (chapterId: string, name = '', reason: 'manual' | 'beforeRevise' = 'manual') =>
+    call<{ id: string }>(`chapters/${chapterId}/snapshots`, send('POST', { name, reason })),
   restoreSnapshot: (id: string) => call<Chapter>(`snapshots/${id}/restore`, { method: 'POST' }),
   deleteSnapshot: (id: string) => call(`snapshots/${id}`, { method: 'DELETE' }),
   scraps: (bookId: string) => call<Scrap[]>(`books/${bookId}/scraps`),

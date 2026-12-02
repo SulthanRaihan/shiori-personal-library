@@ -246,6 +246,12 @@ test('snapshots: save, restore (keeps the newest as a snapshot), private to the 
   // isi terbaru tidak hilang: ada snapshot otomatis sebelum pemulihan
   assert.ok(list.some((s: any) => s.reason === 'beforeRestore' && s.blocks[0].text === 'second version'))
   assert.ok(list.some((s: any) => s.name === 'before rewrite'))
+  // alasan snapshot: hanya nilai yang dikenal
+  await alice('POST', `chapters/${ch.id}/snapshots`, { reason: 'beforeRevise' })
+  await alice('POST', `chapters/${ch.id}/snapshots`, { reason: 'hacked' })
+  const reasons = (await alice('GET', `chapters/${ch.id}/snapshots`)).json.map((s: any) => s.reason)
+  assert.ok(reasons.includes('beforeRevise'))
+  assert.ok(!reasons.includes('hacked'))
 })
 
 test('scraps keep deleted blocks; images stay until nothing uses them', async () => {

@@ -471,8 +471,8 @@ export function createApp(opts: Options) {
   api.post('/chapters/:id/snapshots', async (c) => {
     const row = chapterOwned(c.req.param('id'), me(c).id)
     if (!row) return c.json({ error: 'Not found' }, 404)
-    const { name = '' } = await c.req.json<Record<string, string>>().catch(() => ({}) as Record<string, string>)
-    const id = takeSnapshot(c.req.param('id'), row.data, name, 'manual')
+    const { name = '', reason } = await c.req.json<Record<string, string>>().catch(() => ({}) as Record<string, string>)
+    const id = takeSnapshot(c.req.param('id'), row.data, name, reason === 'beforeRevise' ? 'beforeRevise' : 'manual')
     await trimSnapshots(c.req.param('id'), me(c).id)
     return c.json({ id })
   })
