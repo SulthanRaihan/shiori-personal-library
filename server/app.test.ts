@@ -289,6 +289,44 @@ test('scraps keep deleted blocks; images stay until nothing uses them', async ()
   assert.equal((await bob('GET', `books/${bb.id}/scraps`)).json.length, 0)
 })
 
+test('ideas inbox: private, book must be your own, cleared book becomes unsorted', async () => {
+  const b = book('Idea target')
+  await alice('PUT', `books/${b.id}`, b)
+  const bb = book('Bob idea book')
+  await bob('PUT', `books/${bb.id}`, bb)
+
+  assert.equal((await alice('POST', 'ideas', { text: '   ' })).status, 400)
+  // respons API tidak di-cache; alamat API yang tidak ada = 404 JSON
+  assert.equal((await alice('GET', 'ideas')).headers.get('cache-control'), 'no-store')
+  const missing = await alice('GET', 'no-such-thing')
+  assert.equal(missing.status, 404)
+  assert.equal(missing.json.error, 'Not found')
+  const { id } = (await alice('POST', 'ideas', { text: '  a dragon who hates fire ', bookId: b.id })).json
+  const other = (await alice('POST', 'ideas', { text: 'sneaky', bookId: bb.id })).json.id
+  let list = (await alice('GET', 'ideas')).json
+  assert.equal(list.length, 2)
+  assert.equal(list.find((x: { id: string }) => x.id === id).text, 'a dragon who hates fire')
+  assert.equal(list.find((x: { id: string }) => x.id === id).bookId, b.id)
+  assert.equal(list.find((x: { id: string }) => x.id === other).bookId, null) // buku bob tidak boleh
+
+  // bob tidak bisa melihat, mengubah atau menghapus ide alice
+  assert.equal((await bob('GET', 'ideas')).json.length, 0)
+  assert.equal((await bob('PUT', `ideas/${id}`, { text: 'mine now' })).status, 404)
+  await bob('DELETE', `ideas/${id}`)
+  assert.equal((await alice('GET', 'ideas')).json.length, 2)
+
+  await alice('PUT', `ideas/${id}`, { text: 'a dragon who loves rain', bookId: b.id })
+  await alice('DELETE', `books/${b.id}`)
+  list = (await alice('GET', 'ideas')).json
+  assert.deepEqual(
+    list.find((x: { id: string }) => x.id === id),
+    { ...list.find((x: { id: string }) => x.id === id), text: 'a dragon who loves rain', bookId: null },
+  )
+  await alice('DELETE', `ideas/${id}`)
+  await alice('DELETE', `ideas/${other}`)
+  assert.equal((await alice('GET', 'ideas')).json.length, 0)
+})
+
 test('EPUB export: owner only, valid zip with mimetype first, chapters in order', async () => {
   const b = book('My <Novel> & me')
   await alice('PUT', `books/${b.id}`, b)

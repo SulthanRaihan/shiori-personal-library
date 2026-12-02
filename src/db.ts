@@ -21,6 +21,8 @@ export type Book = {
 export type Snapshot = { id: string; createdAt: number; name: string; reason: 'manual' | 'beforeRestore' | 'beforeRevise'; title: string; blocks: Block[] }
 export type Scrap = { id: string; createdAt: number; blocks: Block[]; source: string }
 
+export type Idea = { id: string; text: string; bookId: string | null; createdAt: number }
+
 export type SearchHit =
   | { type: 'book'; bookId: string; bookTitle: string; kind: BookKind; color: string; tags: string[] }
   | { type: 'chapter'; bookId: string; bookTitle: string; kind: BookKind; color: string; chapterId: string; title: string; date: number; snippet: string }
@@ -122,6 +124,14 @@ export const db = {
   scraps: (bookId: string) => call<Scrap[]>(`books/${bookId}/scraps`),
   addScrap: (bookId: string, blocks: Block[], source: string) => call(`books/${bookId}/scraps`, send('POST', { blocks, source })),
   deleteScrap: (id: string) => call(`scraps/${id}`, { method: 'DELETE' }),
+  ideas: () => call<Idea[]>('ideas'),
+  addIdea: async (text: string, bookId: string | null) => {
+    const res = await fetch('api/ideas', send('POST', { text, bookId }))
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not save')
+    return (await res.json()) as { id: string }
+  },
+  putIdea: (i: Idea) => call(`ideas/${i.id}`, send('PUT', { text: i.text, bookId: i.bookId })),
+  deleteIdea: (id: string) => call(`ideas/${id}`, { method: 'DELETE' }),
   search: (q: string) => call<SearchHit[]>(`search?q=${encodeURIComponent(q)}`),
   library: () => call<PublicBook[]>('library'),
   author: (username: string) => call<{ username: string; books: PublicBook[] } | undefined>(`u/${username}`),

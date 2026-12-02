@@ -17,11 +17,13 @@ export default function BookPage({ bookId }: { bookId: string }) {
   const [dragId, setDragId] = useState<string | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [ideaCount, setIdeaCount] = useState(0)
 
   const load = () => db.chapters(bookId).then(setChapters)
   useEffect(() => {
     db.book(bookId).then((b) => (b ? setBook(b) : go('/')))
     load()
+    db.ideas().then((xs) => setIdeaCount(xs.filter((i) => i.bookId === bookId).length), () => {})
   }, [bookId])
 
   if (!book) return null
@@ -96,6 +98,11 @@ export default function BookPage({ bookId }: { bookId: string }) {
           {chapters.length > 0 && (
             <button className="link" onClick={() => go(`/read/${list[journal ? list.length - 1 : 0].id}`)}>
               Read from start
+            </button>
+          )}
+          {ideaCount > 0 && (
+            <button className="link" onClick={() => go(`/inbox/${bookId}`)}>
+              Ideas · {ideaCount}
             </button>
           )}
           {chapters.length > 0 && (

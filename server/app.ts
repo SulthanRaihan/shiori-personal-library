@@ -53,6 +53,10 @@ export function openDb(dataDir: string) {
     CREATE TABLE IF NOT EXISTS scraps (
       id TEXT PRIMARY KEY, book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE, data TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS scraps_book ON scraps(book_id);
+    CREATE TABLE IF NOT EXISTS ideas (
+      id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, text TEXT NOT NULL,
+      book_id TEXT REFERENCES books(id) ON DELETE SET NULL, created_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS ideas_user ON ideas(user_id);
   `)
   // migrasi dari versi satu pengguna: tambah kolom pemilik & visibilitas
   const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name)
@@ -189,6 +193,11 @@ export function createApp(opts: Options) {
   })
 
   const api = new Hono<{ Variables: { user: User } }>()
+  // data API tidak boleh disimpan cache browser (kecuali yang menentukan sendiri, mis. gambar)
+  api.use('*', async (c, next) => {
+    await next()
+    if (!c.res.headers.has('Cache-Control')) c.res.headers.set('Cache-Control', 'no-store')
+  })
 
   // ── login, daftar ──
   const failures = new Map<string, number>()
@@ -573,6 +582,41 @@ export function createApp(opts: Options) {
     return c.json({ ok: true })
   })
 
+  // ── inbox ide: catatan cepat, nanti dipindah ke buku ──
+  const MAX_IDEAS = 1000
+  const ideaJson = (x: { id: string; text: string; book_id: string | null; created_at: number }) => ({ id: x.id, text: x.text, bookId: x.book_id, createdAt: x.created_at })
+  // buku tujuan harus milik sendiri; selain itu dikosongkan
+  const ideaBook = (id: unknown, userId: number) => {
+    const r = typeof id === 'string' ? bookRow(id) : undefined
+    return r && r.owner_id === userId ? r.id : null
+  }
+  api.get('/ideas', (c) =>
+    c.json((db.prepare('SELECT id, text, book_id, created_at FROM ideas WHERE user_id = ? ORDER BY created_at DESC').all(me(c).id) as Parameters<typeof ideaJson>[0][]).map(ideaJson)),
+  )
+  api.post('/ideas', async (c) => {
+    const u = me(c)
+    const body = await c.req.json<{ text?: unknown; bookId?: unknown }>().catch(() => ({}) as { text?: unknown; bookId?: unknown })
+    const text = typeof body.text === 'string' ? body.text.trim() : ''
+    if (!text || text.length > 5000) return c.json({ error: 'Write something (max 5000 characters)' }, 400)
+    if ((db.prepare('SELECT COUNT(*) n FROM ideas WHERE user_id = ?').get(u.id) as { n: number }).n >= MAX_IDEAS)
+      return c.json({ error: 'Your inbox is full — sort some ideas first' }, 400)
+    const id = randomUUID()
+    db.prepare('INSERT INTO ideas (id, user_id, text, book_id, created_at) VALUES (?, ?, ?, ?, ?)').run(id, u.id, text, ideaBook(body.bookId, u.id), Date.now())
+    return c.json({ id })
+  })
+  api.put('/ideas/:id', async (c) => {
+    const u = me(c)
+    const body = await c.req.json<{ text?: unknown; bookId?: unknown }>().catch(() => ({}) as { text?: unknown; bookId?: unknown })
+    const text = typeof body.text === 'string' ? body.text.trim() : ''
+    if (!text || text.length > 5000) return c.json({ error: 'Write something (max 5000 characters)' }, 400)
+    const r = db.prepare('UPDATE ideas SET text = ?, book_id = ? WHERE id = ? AND user_id = ?').run(text, ideaBook(body.bookId, u.id), c.req.param('id'), u.id)
+    return r.changes ? c.json({ ok: true }) : c.json({ error: 'Not found' }, 404)
+  })
+  api.delete('/ideas/:id', (c) => {
+    db.prepare('DELETE FROM ideas WHERE id = ? AND user_id = ?').run(c.req.param('id'), me(c).id)
+    return c.json({ ok: true })
+  })
+
   // gambar
   api.put('/assets/:id', async (c) => {
     const id = c.req.param('id')
@@ -690,5 +734,7 @@ export function createApp(opts: Options) {
   api.route('/admin', adminOnly)
 
   app.route('/api', api)
+  // alamat API yang tidak ada: 404 JSON, bukan halaman web
+  app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404))
   return { app, db }
 }
