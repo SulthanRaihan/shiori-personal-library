@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { db, uid, wordCount, assetUrl, type Book, type Chapter, type ChapterStatus } from './db'
 import { go } from './App'
+import { printKey, type PrintSize } from './Print'
 
 const STATUSES: ChapterStatus[] = ['idea', 'draft', 'revising', 'done']
 export const fmtDate = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -15,6 +16,7 @@ export default function BookPage({ bookId }: { bookId: string }) {
   const [chapters, setChapters] = useState<Chapter[]>([])
   const [dragId, setDragId] = useState<string | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
+  const [exporting, setExporting] = useState(false)
 
   const load = () => db.chapters(bookId).then(setChapters)
   useEffect(() => {
@@ -96,11 +98,17 @@ export default function BookPage({ bookId }: { bookId: string }) {
               Read from start
             </button>
           )}
+          {chapters.length > 0 && (
+            <button className="link" onClick={() => setExporting(true)}>
+              Export
+            </button>
+          )}
           <button className="link" onClick={() => setShareOpen(!shareOpen)}>
             {book.shareToken ? 'Shared ●' : 'Share'}
           </button>
         </span>
       </nav>
+      {exporting && <ExportDialog book={book} chapters={list} onClose={() => setExporting(false)} />}
       {shareOpen && <SharePanel book={book} onChange={setBook} />}
 
       <header className="book-head">
@@ -221,6 +229,93 @@ function SharePanel({ book, onChange }: { book: Book; onChange: (b: Book) => voi
           </button>
         </>
       )}
+    </div>
+  )
+}
+
+// Export: PDF lewat halaman cetak, EPUB dibuat di server
+function ExportDialog({ book, chapters, onClose }: { book: Book; chapters: Chapter[]; onClose: () => void }) {
+  const journal = book.kind === 'journal'
+  const ordered = [...chapters].sort((a, b) => (journal ? a.date - b.date : a.order - b.order))
+  const [format, setFormat] = useState<'pdf' | 'epub'>('pdf')
+  const [size, setSize] = useState<PrintSize>('a5')
+  const [picked, setPicked] = useState<Set<string>>(new Set(ordered.map((c) => c.id)))
+  const all = picked.size === ordered.length
+  const ids = ordered.filter((c) => picked.has(c.id)).map((c) => c.id)
+
+  function toggle(id: string) {
+    const next = new Set(picked)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setPicked(next)
+  }
+  function go_() {
+    if (format === 'pdf') {
+      sessionStorage.setItem(printKey(book.id), JSON.stringify(all ? [] : ids))
+      go(`/print/${book.id}/${size}`)
+    } else {
+      const a = document.createElement('a')
+      a.href = `api/books/${book.id}/export.epub${all ? '' : `?ch=${ids.join(',')}`}`
+      a.download = ''
+      a.click()
+      onClose()
+    }
+  }
+
+  return (
+    <div className="scrim" onClick={onClose}>
+      <div className="dialog export-dialog" onClick={(e) => e.stopPropagation()}>
+        <h3>Export “{book.title || 'Untitled'}”</h3>
+        <div className="seg">
+          <button className={format === 'pdf' ? 'on' : ''} onClick={() => setFormat('pdf')}>
+            PDF
+          </button>
+          <button className={format === 'epub' ? 'on' : ''} onClick={() => setFormat('epub')}>
+            EPUB
+          </button>
+        </div>
+        {format === 'pdf' ? (
+          <div className="export-row">
+            <span className="muted small">Page size</span>
+            <div className="seg small-seg">
+              <button className={size === 'a5' ? 'on' : ''} onClick={() => setSize('a5')}>
+                A5 · book
+              </button>
+              <button className={size === 'a4' ? 'on' : ''} onClick={() => setSize('a4')}>
+                A4
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="hint">For Apple Books, Kindle (via Send to Kindle) and other e-readers. Includes the cover and images.</p>
+        )}
+        <div className="export-list-head">
+          <span className="muted small">
+            {picked.size} of {ordered.length} {journal ? 'entries' : 'chapters'}
+          </span>
+          <button className="link small" onClick={() => setPicked(all ? new Set() : new Set(ordered.map((c) => c.id)))}>
+            {all ? 'Select none' : 'Select all'}
+          </button>
+        </div>
+        <ul className="export-list">
+          {ordered.map((c, i) => (
+            <li key={c.id}>
+              <label className="check">
+                <input type="checkbox" checked={picked.has(c.id)} onChange={() => toggle(c.id)} />
+                <span>{c.title || (journal ? fmtDate(c.date) : `Chapter ${i + 1}`)}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <div className="dialog-actions">
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="primary" disabled={!picked.size} onClick={go_}>
+            {format === 'pdf' ? 'Open print view' : 'Download EPUB'}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

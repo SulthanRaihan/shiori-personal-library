@@ -31,12 +31,12 @@ function client() {
     })
     const set = res.headers.get('set-cookie')
     if (set) cookie = set.split(';')[0]
-    const text = await res.text()
+    const buf = Buffer.from(await res.arrayBuffer())
     let json: any = null
     try {
-      json = JSON.parse(text)
+      json = JSON.parse(buf.toString('utf8'))
     } catch {}
-    return { status: res.status, json }
+    return { status: res.status, json, buf, headers: res.headers }
   }
 }
 
@@ -287,6 +287,31 @@ test('scraps keep deleted blocks; images stay until nothing uses them', async ()
   await alice('PUT', `assets/${other}`, new Uint8Array(10), 'image/png')
   await bob('POST', `books/${bb.id}/scraps`, { blocks: [{ id: 'x', type: 'image', assetId: other, caption: '' }] })
   assert.equal((await bob('GET', `books/${bb.id}/scraps`)).json.length, 0)
+})
+
+test('EPUB export: owner only, valid zip with mimetype first, chapters in order', async () => {
+  const b = book('My <Novel> & me')
+  await alice('PUT', `books/${b.id}`, b)
+  const one = chapter(b.id, false, { title: 'Beginning', order: 0, blocks: [{ id: 'p', type: 'text', text: 'Once upon a time & more' }] })
+  const two = chapter(b.id, false, { title: 'Ending', order: 1, blocks: [{ id: 'q', type: 'quote', text: 'The end' }] })
+  await alice('PUT', `chapters/${two.id}`, two)
+  await alice('PUT', `chapters/${one.id}`, one)
+
+  assert.equal((await bob('GET', `books/${b.id}/export.epub`)).status, 404)
+  const res = await alice('GET', `books/${b.id}/export.epub`)
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('content-type'), 'application/epub+zip')
+  const z = res.buf
+  assert.equal(z.readUInt32LE(0), 0x04034b50) // zip
+  assert.equal(z.readUInt16LE(8), 0) // tidak dikompres
+  assert.equal(z.subarray(30, 38).toString(), 'mimetype')
+  assert.equal(z.subarray(38, 58).toString(), 'application/epub+zip')
+  const all = z.toString('utf8')
+  assert.ok(all.indexOf('Beginning') < all.indexOf('Ending')) // urutan bab
+  assert.ok(all.includes('My &lt;Novel&gt; &amp; me')) // judul di-escape
+  // pilih satu bab saja
+  const only = (await alice('GET', `books/${b.id}/export.epub?ch=${two.id}`)).buf.toString('utf8')
+  assert.ok(only.includes('Ending') && !only.includes('Once upon a time'))
 })
 
 test('log out everywhere, password change, disabled accounts', async () => {

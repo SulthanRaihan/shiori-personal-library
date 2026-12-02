@@ -5,6 +5,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { readFile, writeFile, unlink } from 'node:fs/promises'
+import { buildEpub, type EpubImage } from './epub.ts'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -435,6 +436,34 @@ export function createApp(opts: Options) {
     db.prepare('DELETE FROM chapters WHERE id = ?').run(c.req.param('id'))
     await removeUnused(used, u.id)
     return c.json({ ok: true })
+  })
+
+  // ── export EPUB (hanya pemilik buku). ?ch=id,id memilih bab; kosong = semua ──
+  api.get('/books/:id/export.epub', async (c) => {
+    const r = bookRow(c.req.param('id'))
+    if (!r || r.owner_id !== me(c).id) return c.json({ error: 'Not found' }, 404)
+    const b = JSON.parse(r.data)
+    const want = new Set((c.req.query('ch') ?? '').split(',').filter(isId))
+    const chapters = (db.prepare('SELECT data FROM chapters WHERE book_id = ?').all(r.id) as { data: string }[])
+      .map((x) => JSON.parse(x.data))
+      .filter((ch) => !want.size || want.has(ch.id))
+      .sort((a, z) => (b.kind === 'journal' ? a.date - z.date : a.order - z.order))
+    if (!chapters.length) return c.json({ error: 'No chapters to export' }, 400)
+    const images = new Map<string, EpubImage>()
+    for (const id of [coverOf(r), ...chapters.flatMap((ch) => assetIdsIn(JSON.stringify(ch)))]) {
+      if (!id || images.has(id)) continue
+      const a = db.prepare('SELECT mime FROM assets WHERE id = ? AND owner_id = ?').get(id, r.owner_id) as { mime: string } | undefined
+      if (!a) continue
+      const data = await readFile(join(ASSETS, id)).catch(() => null)
+      if (data) images.set(id, { data, mime: a.mime })
+    }
+    const file = buildEpub({ id: r.id, title: b.title, author: author(r.owner_id), kind: b.kind, chapters, images, coverAssetId: coverOf(r) })
+    const name = String(b.title || 'book').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim().slice(0, 80) || 'book'
+    return c.body(file, 200, {
+      'Content-Type': 'application/epub+zip',
+      'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_')}.epub"; filename*=UTF-8''${encodeURIComponent(name)}.epub`,
+      'Cache-Control': 'no-store',
+    })
   })
 
   // ── snapshot: salinan isi bab yang bisa dipulihkan ──
