@@ -60,6 +60,8 @@ export function openDb(dataDir: string) {
     CREATE TABLE IF NOT EXISTS cards (
       id TEXT PRIMARY KEY, book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE, data TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS cards_book ON cards(book_id);
+    CREATE TABLE IF NOT EXISTS book_locks (
+      book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE, hash TEXT NOT NULL, created_at INTEGER NOT NULL);
   `)
   // migrasi dari versi satu pengguna: tambah kolom pemilik & visibilitas
   const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name)
@@ -254,6 +256,7 @@ export function createApp(opts: Options) {
 
   api.post('/logout', (c) => {
     deleteCookie(c, 'shiori_session', { path: '/' })
+    deleteCookie(c, 'shiori_unlock', { path: '/' })
     return c.json({ ok: true })
   })
 
@@ -285,6 +288,137 @@ export function createApp(opts: Options) {
   })
   const me = (c: Context<{ Variables: { user: User } }>) => c.get('user')
 
+  // ── kunci buku ──
+  // Buku terkunci: isinya (bab, snapshot, potongan, kartu, export) hanya keluar setelah PIN benar.
+  // Status "terbuka" disimpan di cookie sesi (hilang saat browser ditutup), berlaku 30 menit sejak aktivitas terakhir.
+  // Tanda tangannya memuat epoch akun & hash PIN: log out everywhere / ganti PIN = semua yang terbuka terkunci lagi.
+  const UNLOCK_MS = 30 * 60 * 1000
+  const lockHash = (bookId: string) => (db.prepare('SELECT hash FROM book_locks WHERE book_id = ?').get(bookId) as { hash: string } | undefined)?.hash
+  const unlockCache = new WeakMap<Context, Map<string, string>>()
+  const unlockSig = (u: User, bookId: string, exp: string, hash: string) => sign(`unlock.${u.id}.${u.epoch}.${bookId}.${exp}.${hash}`)
+  function unlocks(c: Context) {
+    let m = unlockCache.get(c)
+    if (!m) {
+      m = new Map()
+      for (const e of (getCookie(c, 'shiori_unlock') ?? '').split(',')) {
+        const [id, exp, sig] = e.split('.')
+        if (id && exp && sig && Number(exp) > Date.now()) m.set(id, `${exp}.${sig}`)
+      }
+      unlockCache.set(c, m)
+    }
+    return m
+  }
+  function writeUnlocks(c: Context) {
+    const v = [...unlocks(c)].slice(-20).map(([id, rest]) => `${id}.${rest}`).join(',')
+    if (!v) return deleteCookie(c, 'shiori_unlock', { path: '/' })
+    setCookie(c, 'shiori_unlock', v, { httpOnly: true, sameSite: 'Lax', secure: opts.secureCookie, path: '/' })
+  }
+  function openUnlock(c: Context, bookId: string, hash: string) {
+    const exp = String(Date.now() + UNLOCK_MS)
+    unlocks(c).set(bookId, `${exp}.${unlockSig(me(c), bookId, exp, hash)}`)
+    writeUnlocks(c)
+  }
+  // true = buku tidak dikunci, atau sudah dibuka di browser ini. refresh: perpanjang 30 menit
+  function isOpen(c: Context, bookId: string, refresh = true) {
+    const hash = lockHash(bookId)
+    if (!hash) return true
+    const [exp, sig] = (unlocks(c).get(bookId) ?? '').split('.')
+    if (!exp || !sig) return false
+    const a = Buffer.from(sig)
+    const b = Buffer.from(unlockSig(me(c), bookId, exp, hash))
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return false
+    if (refresh && Number(exp) - Date.now() < UNLOCK_MS - 60_000) openUnlock(c, bookId, hash) // perpanjang paling sering tiap menit
+    return true
+  }
+  const lockedRes = (c: Context, bookId: string) => c.json({ error: 'locked', bookId }, 423)
+  // penjaga untuk semua route isi buku: hanya berlaku untuk pemilik (orang lain tetap dapat 404 dari route-nya)
+  const guard = (find: (id: string) => { book_id: string; owner_id: number } | undefined) =>
+    async (c: Context<{ Variables: { user: User } }>, next: () => Promise<void>) => {
+      const row = find(c.req.param('id') ?? '')
+      if (row && row.owner_id === me(c).id && !isOpen(c, row.book_id)) return lockedRes(c, row.book_id)
+      await next()
+    }
+  const bookOwner = (id: string) => db.prepare('SELECT id book_id, owner_id FROM books WHERE id = ?').get(id) as { book_id: string; owner_id: number } | undefined
+  const viaChapter = (id: string) =>
+    db.prepare('SELECT c.book_id, b.owner_id FROM chapters c JOIN books b ON b.id = c.book_id WHERE c.id = ?').get(id) as { book_id: string; owner_id: number } | undefined
+  const via = (table: string) => (id: string) =>
+    db.prepare(`SELECT x.book_id, b.owner_id FROM ${table} x JOIN books b ON b.id = x.book_id WHERE x.id = ?`).get(id) as { book_id: string; owner_id: number } | undefined
+  const viaSnapshot = (id: string) =>
+    db
+      .prepare('SELECT c.book_id, b.owner_id FROM snapshots s JOIN chapters c ON c.id = s.chapter_id JOIN books b ON b.id = c.book_id WHERE s.id = ?')
+      .get(id) as { book_id: string; owner_id: number } | undefined
+  for (const path of ['/books/:id/chapters', '/books/:id/export.epub', '/books/:id/scraps', '/books/:id/cards']) api.use(path, guard(bookOwner))
+  api.on(['PUT', 'DELETE'], '/books/:id', guard(bookOwner))
+  api.use('/chapters/:id', guard(viaChapter))
+  api.use('/chapters/:id/*', guard(viaChapter))
+  api.use('/snapshots/:id', guard(viaSnapshot))
+  api.use('/snapshots/:id/*', guard(viaSnapshot))
+  api.use('/scraps/:id', guard(via('scraps')))
+  api.use('/cards/:id', guard(via('cards')))
+
+  const PIN_RULE = 'Use 4–64 characters'
+  const pinOk = (pin: unknown): pin is string => typeof pin === 'string' && pin.length >= 4 && pin.length <= 64
+  // pasang atau ganti PIN. Mengganti PIN hanya bisa saat buku sedang terbuka. Buku terkunci selalu privat & tanpa link berbagi.
+  api.post('/books/:id/lock', async (c) => {
+    const r = bookRow(c.req.param('id'))
+    if (!r || r.owner_id !== me(c).id) return c.json({ error: 'Not found' }, 404)
+    if (!isOpen(c, r.id, false)) return lockedRes(c, r.id)
+    const { pin } = await c.req.json<{ pin?: unknown }>().catch(() => ({}) as { pin?: unknown })
+    if (!pinOk(pin)) return c.json({ error: PIN_RULE }, 400)
+    const hash = hashPassword(pin)
+    db.prepare('INSERT INTO book_locks (book_id, hash, created_at) VALUES (?, ?, ?) ON CONFLICT(book_id) DO UPDATE SET hash = excluded.hash').run(r.id, hash, Date.now())
+    db.prepare("UPDATE books SET visibility = 'private', share_token = NULL WHERE id = ?").run(r.id)
+    openUnlock(c, r.id, hash) // yang baru memasang PIN tetap di dalam
+    return c.json({ ok: true })
+  })
+  api.post('/books/:id/unlock', async (c) => {
+    const r = bookRow(c.req.param('id'))
+    const u = me(c)
+    if (!r || r.owner_id !== u.id) return c.json({ error: 'Not found' }, 404)
+    const hash = lockHash(r.id)
+    if (!hash) return c.json({ ok: true })
+    const key = `lock:${u.id}:${r.id}`
+    await slow(key)
+    const { pin } = await c.req.json<{ pin?: unknown }>().catch(() => ({}) as { pin?: unknown })
+    if (typeof pin !== 'string' || !checkPassword(pin, hash)) {
+      failures.set(key, Math.min((failures.get(key) ?? 0) + 1, 6))
+      return c.json({ error: 'Wrong PIN' }, 400)
+    }
+    failures.delete(key)
+    openUnlock(c, r.id, hash)
+    return c.json({ ok: true })
+  })
+  // kunci lagi sekarang (di browser ini)
+  api.post('/books/:id/relock', (c) => {
+    unlocks(c).delete(c.req.param('id'))
+    writeUnlocks(c)
+    return c.json({ ok: true })
+  })
+  // lepas kunci: saat buku terbuka, atau dengan password akun kalau PIN lupa
+  api.delete('/books/:id/lock', async (c) => {
+    const r = bookRow(c.req.param('id'))
+    const u = me(c)
+    if (!r || r.owner_id !== u.id) return c.json({ error: 'Not found' }, 404)
+    if (!isOpen(c, r.id, false)) {
+      const { password } = await c.req.json<{ password?: unknown }>().catch(() => ({}) as { password?: unknown })
+      await slow(u.username)
+      const row = db.prepare('SELECT pass_hash FROM users WHERE id = ?').get(u.id) as { pass_hash: string }
+      if (typeof password !== 'string' || !checkPassword(password, row.pass_hash)) {
+        failures.set(u.username, Math.min((failures.get(u.username) ?? 0) + 1, 6))
+        return c.json({ error: 'Wrong password' }, 400)
+      }
+      failures.delete(u.username)
+    }
+    db.prepare('DELETE FROM book_locks WHERE book_id = ?').run(r.id)
+    unlocks(c).delete(r.id)
+    writeUnlocks(c)
+    return c.json({ ok: true })
+  })
+  const withLock = (c: Context, b: ReturnType<typeof ownBook>) => {
+    const locked = !!lockHash(b.id)
+    return { ...b, locked, unlocked: locked && isOpen(c, b.id, false) }
+  }
+
   api.get('/me', (c) => {
     const u = me(c)
     const used = (db.prepare('SELECT COALESCE(SUM(size), 0) n FROM assets WHERE owner_id = ?').get(u.id) as { n: number }).n
@@ -313,18 +447,18 @@ export function createApp(opts: Options) {
 
   // ── rak sendiri ──
   api.get('/books', (c) =>
-    c.json((db.prepare('SELECT id, owner_id, data, visibility, hidden, share_token FROM books WHERE owner_id = ?').all(me(c).id) as BookRow[]).map(ownBook)),
+    c.json((db.prepare('SELECT id, owner_id, data, visibility, hidden, share_token FROM books WHERE owner_id = ?').all(me(c).id) as BookRow[]).map((r) => withLock(c, ownBook(r)))),
   )
   api.get('/books/:id', (c) => {
     const r = bookRow(c.req.param('id'))
-    return r && r.owner_id === me(c).id ? c.json(ownBook(r)) : c.json(null, 404)
+    return r && r.owner_id === me(c).id ? c.json(withLock(c, ownBook(r))) : c.json(null, 404)
   })
   api.put('/books/:id', async (c) => {
     const id = c.req.param('id')
     const body = await c.req.json()
-    const { shareToken: _s, visibility, hidden: _h, id: bodyId, ...data } = body
+    const { shareToken: _s, visibility, hidden: _h, id: bodyId, locked: _l, unlocked: _u, ...data } = body
     if (!isId(id) || bodyId !== id) return c.json({ error: 'Bad id' }, 400)
-    const vis = visibility === 'public' ? 'public' : 'private'
+    const vis = visibility === 'public' && !lockHash(id) ? 'public' : 'private' // buku terkunci selalu privat
     const existing = bookRow(id)
     if (existing && existing.owner_id !== me(c).id) return c.json({ error: 'Not found' }, 404)
     data.id = id
@@ -367,6 +501,7 @@ export function createApp(opts: Options) {
   api.post('/books/:id/share', (c) => {
     const r = bookRow(c.req.param('id'))
     if (!r || r.owner_id !== me(c).id) return c.json({ error: 'Not found' }, 404)
+    if (lockHash(r.id)) return c.json({ error: 'Locked books cannot be shared' }, 400)
     const token = randomBytes(16).toString('base64url')
     db.prepare('UPDATE books SET share_token = ? WHERE id = ?').run(token, r.id)
     return c.json({ shareToken: token })
@@ -396,6 +531,7 @@ export function createApp(opts: Options) {
       const tags: string[] = Array.isArray(b.tags) ? b.tags : []
       if (String(b.title ?? '').toLowerCase().includes(q) || tags.some((t) => t.includes(q)))
         books.push({ type: 'book', bookId: r.id, bookTitle: b.title, kind: b.kind, color: b.color, tags })
+      if (!isOpen(c, r.id, false)) continue // isi buku terkunci tidak ikut dicari
       for (const x of db.prepare('SELECT data FROM chapters WHERE book_id = ?').all(r.id) as { data: string }[]) {
         const ch = JSON.parse(x.data)
         const text = ((ch.blocks ?? []) as { text?: string; caption?: string }[])
@@ -428,6 +564,7 @@ export function createApp(opts: Options) {
     if (!isId(id) || ch.id !== id || !isId(ch.bookId)) return c.json({ error: 'Bad id' }, 400)
     const book = bookRow(ch.bookId)
     if (!book || book.owner_id !== u.id) return c.json({ error: 'Not found' }, 404)
+    if (!isOpen(c, book.id)) return lockedRes(c, book.id)
     // id bab yang sudah ada harus milik sendiri juga (tidak boleh "mengambil alih" bab orang lain)
     const exists = db.prepare('SELECT book_id FROM chapters WHERE id = ?').get(id) as { book_id: string } | undefined
     if (exists && bookRow(exists.book_id)?.owner_id !== u.id) return c.json({ error: 'Not found' }, 404)
@@ -605,6 +742,7 @@ export function createApp(opts: Options) {
     const body = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>)
     const r = bookRow(String(body.bookId ?? ''))
     if (!isId(id) || !r || r.owner_id !== u.id) return c.json({ error: 'Not found' }, 404)
+    if (!isOpen(c, r.id)) return lockedRes(c, r.id)
     const old = db.prepare('SELECT book_id, data FROM cards WHERE id = ?').get(id) as { book_id: string; data: string } | undefined
     if (old && old.book_id !== r.id) return c.json({ error: 'Not found' }, 404)
     const name = str(body.name, 80)

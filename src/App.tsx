@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, Fragment, useContext, useEffect, useState } from 'react'
 import Shelf from './Shelf'
 import BookPage from './BookPage'
 import Editor from './Editor'
@@ -10,6 +10,7 @@ import Admin from './Admin'
 import PrintBook from './Print'
 import Inbox, { QuickIdea } from './Ideas'
 import CastPage from './Cast'
+import { LockLayer } from './Lock'
 import { db, type Me } from './db'
 
 // Routing lewat hash:
@@ -38,6 +39,7 @@ export const useMe = () => useContext(MeContext)!
 export default function App() {
   const { name, id, sub } = useRoute()
   const [me, setMe] = useState<Me | null | undefined>(undefined)
+  const [gen, setGen] = useState(0) // naik setelah buku dibuka dengan PIN: halaman dimuat ulang
 
   const refresh = () => db.me().then(setMe, () => setMe(null))
   useEffect(() => {
@@ -67,7 +69,8 @@ export default function App() {
   else page = <Shelf key="mine" mode={{ kind: 'mine' }} />
   return (
     <MeContext.Provider value={me}>
-      {page}
+      <Fragment key={gen}>{page}</Fragment>
+      <LockLayer onUnlocked={() => setGen((g) => g + 1)} />
       {name !== 'print' && name !== 'inbox' && <QuickIdea bookId={name === 'book' ? id : undefined} chapterId={name === 'write' ? id : undefined} />}
     </MeContext.Provider>
   )

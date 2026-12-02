@@ -16,6 +16,8 @@ export type Book = {
   shareToken?: string | null
   coverAssetId?: string | null
   tags?: string[]
+  locked?: boolean // dikunci dengan PIN
+  unlocked?: boolean // sudah dibuka di browser ini
 }
 
 export type Snapshot = { id: string; createdAt: number; name: string; reason: 'manual' | 'beforeRestore' | 'beforeRevise'; title: string; blocks: Block[] }
@@ -55,12 +57,19 @@ export type Chapter = {
 }
 
 export class AuthError extends Error {}
+export class LockedError extends Error {}
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`api/${path}`, { credentials: 'same-origin', ...init })
   if (res.status === 401) {
     dispatchEvent(new Event('shiori:logout'))
     throw new AuthError('Login required')
+  }
+  if (res.status === 423) {
+    // buku terkunci: minta PIN (lihat Lock.tsx)
+    const { bookId } = await res.json().catch(() => ({}))
+    dispatchEvent(new CustomEvent('shiori:locked', { detail: { bookId } }))
+    throw new LockedError('Book is locked')
   }
   if (res.status === 404) return undefined as T
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
@@ -71,6 +80,12 @@ const send = (method: string, body: unknown) => ({
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body),
 })
+
+async function post(path: string, method: string, body: unknown) {
+  const res = await fetch(`api/${path}`, send(method, body)).catch(() => null)
+  if (!res) return 'Could not reach Shiori. Check your connection and try again.'
+  return res.ok ? null : ((await res.json().catch(() => ({}))).error ?? 'Something went wrong') as string
+}
 
 export const uid = () => crypto.randomUUID()
 
@@ -133,6 +148,11 @@ export const db = {
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not save')
   },
   deleteCard: (id: string) => call(`cards/${id}`, { method: 'DELETE' }),
+  // kunci buku: mengembalikan pesan error, atau null kalau berhasil
+  lock: (id: string, pin: string) => post(`books/${id}/lock`, 'POST', { pin }),
+  unlock: (id: string, pin: string) => post(`books/${id}/unlock`, 'POST', { pin }),
+  relock: (id: string) => post(`books/${id}/relock`, 'POST', {}),
+  removeLock: (id: string, password?: string) => post(`books/${id}/lock`, 'DELETE', { password }),
   ideas: () => call<Idea[]>('ideas'),
   addIdea: async (text: string, bookId: string | null) => {
     const res = await fetch('api/ideas', send('POST', { text, bookId }))

@@ -22,15 +22,21 @@ process.on('exit', () => rmSync(dir, { recursive: true, force: true }))
 
 // klien kecil yang menyimpan cookie, seperti satu browser
 function client() {
-  let cookie = ''
+  const jar = new Map<string, string>()
   return async (method: string, path: string, body?: unknown, type = 'application/json') => {
+    const cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ')
     const res = await app.request(`/api/${path}`, {
       method,
       headers: { cookie, ...(body !== undefined ? { 'content-type': type } : {}) },
       body: body === undefined ? undefined : type === 'application/json' ? JSON.stringify(body) : (body as any),
     })
-    const set = res.headers.get('set-cookie')
-    if (set) cookie = set.split(';')[0]
+    for (const set of res.headers.getSetCookie()) {
+      const [pair, ...attrs] = set.split(';')
+      const at = pair.indexOf('=')
+      const [k, v] = [pair.slice(0, at).trim(), pair.slice(at + 1)]
+      if (!v || attrs.some((a) => /max-age=0\b/i.test(a.trim()))) jar.delete(k)
+      else jar.set(k, v)
+    }
     const buf = Buffer.from(await res.arrayBuffer())
     let json: any = null
     try {
@@ -338,6 +344,89 @@ test('character & world cards: private, validated, images cleaned up', async () 
   await alice('PUT', `cards/${cards[0].id}`, { ...cards[0], assetId: img3 })
   await alice('DELETE', `books/${b.id}`)
   assert.equal((await alice('GET', `assets/${img3}`)).status, 404)
+})
+
+test('book lock: content stays closed until the PIN is entered', async () => {
+  const b = book('Diary', 'public')
+  await alice('PUT', `books/${b.id}`, b)
+  const ch = chapter(b.id, true, { blocks: [{ id: 'p', type: 'text', text: 'secret crush' }] })
+  await alice('PUT', `chapters/${ch.id}`, ch)
+  await alice('POST', `chapters/${ch.id}/snapshots`, {})
+  await alice('POST', `books/${b.id}/scraps`, { blocks: [{ id: 's', type: 'text', text: 'scrap' }] })
+  const card = randomUUID()
+  await alice('PUT', `cards/${card}`, { bookId: b.id, name: 'Crush' })
+  await alice('POST', `books/${b.id}/share`)
+
+  // bob tidak bisa mengunci / membuka buku alice
+  assert.equal((await bob('POST', `books/${b.id}/lock`, { pin: '1234' })).status, 404)
+  assert.equal((await alice('POST', `books/${b.id}/lock`, { pin: '12' })).status, 400)
+  assert.equal((await alice('POST', `books/${b.id}/lock`, { pin: '2468' })).status, 200)
+
+  // mengunci = privat + link berbagi mati; yang memasang tetap di dalam
+  let meta = (await alice('GET', `books/${b.id}`)).json
+  assert.equal(meta.visibility, 'private')
+  assert.equal(meta.shareToken, null)
+  assert.equal(meta.locked, true)
+  assert.equal(meta.unlocked, true)
+  assert.equal((await alice('GET', `books/${b.id}/chapters`)).status, 200)
+  assert.equal((await alice('POST', `books/${b.id}/share`)).status, 400)
+  await alice('PUT', `books/${b.id}`, { ...b, visibility: 'public' })
+  assert.equal((await alice('GET', `books/${b.id}`)).json.visibility, 'private')
+
+  // kunci lagi: semua isi tertutup (423), metadata tetap ada
+  await alice('POST', `books/${b.id}/relock`)
+  meta = (await alice('GET', `books/${b.id}`)).json
+  assert.equal(meta.title, 'Diary')
+  assert.equal(meta.unlocked, false)
+  const fresh = chapter(b.id, false)
+  for (const [m, path, body] of [
+    ['GET', `books/${b.id}/chapters`],
+    ['GET', `chapters/${ch.id}`],
+    ['PUT', `chapters/${ch.id}`, { ...ch, blocks: [] }],
+    ['PUT', `chapters/${fresh.id}`, fresh],
+    ['DELETE', `chapters/${ch.id}`],
+    ['GET', `chapters/${ch.id}/snapshots`],
+    ['GET', `books/${b.id}/scraps`],
+    ['GET', `books/${b.id}/cards`],
+    ['PUT', `cards/${card}`, { bookId: b.id, name: 'Changed' }],
+    ['DELETE', `cards/${card}`],
+    ['GET', `books/${b.id}/export.epub`],
+    ['PUT', `books/${b.id}`, { ...b, title: 'Renamed' }],
+    ['DELETE', `books/${b.id}`],
+    ['POST', `books/${b.id}/lock`, { pin: '0000' }],
+  ] as [string, string, unknown?][]) {
+    const r = await alice(m, path, body)
+    assert.equal(r.status, 423, `${m} ${path}`)
+    assert.equal(r.json.bookId, b.id)
+  }
+  assert.equal((await alice('GET', 'search?q=crush')).json.filter((h: { type: string }) => h.type === 'chapter').length, 0)
+  // orang lain tetap 404, bukan 423 (tidak membocorkan apa pun)
+  assert.equal((await bob('GET', `chapters/${ch.id}`)).status, 404)
+  assert.equal((await bob('POST', `books/${b.id}/unlock`, { pin: '2468' })).status, 404)
+
+  // PIN salah / benar
+  assert.equal((await alice('POST', `books/${b.id}/unlock`, { pin: '1111' })).status, 400)
+  assert.equal((await alice('POST', `books/${b.id}/unlock`, { pin: '2468' })).status, 200)
+  assert.equal((await alice('GET', `chapters/${ch.id}`)).json.blocks[0].text, 'secret crush')
+  assert.equal((await alice('GET', 'search?q=crush')).json.filter((h: { type: string }) => h.type === 'chapter').length, 1)
+
+  // browser lain (sesi lain akun yang sama) tetap terkunci
+  const alice2 = client()
+  await alice2('POST', 'login', { username: 'alice', password: 'alice-pass-1' })
+  assert.equal((await alice2('GET', `chapters/${ch.id}`)).status, 423)
+
+  // ganti PIN: yang sudah terbuka di browser lain ikut terkunci
+  await alice2('POST', `books/${b.id}/unlock`, { pin: '2468' })
+  await alice('POST', `books/${b.id}/lock`, { pin: 'new-pin' })
+  assert.equal((await alice2('GET', `chapters/${ch.id}`)).status, 423)
+  assert.equal((await alice('GET', `chapters/${ch.id}`)).status, 200)
+
+  // lupa PIN: lepas kunci dengan password akun
+  assert.equal((await alice2('DELETE', `books/${b.id}/lock`, { password: 'wrong' })).status, 400)
+  assert.equal((await alice2('DELETE', `books/${b.id}/lock`, { password: 'alice-pass-1' })).status, 200)
+  assert.equal((await alice2('GET', `chapters/${ch.id}`)).status, 200)
+  assert.equal((await alice2('GET', `books/${b.id}`)).json.locked, false)
+  await alice('DELETE', `books/${b.id}`)
 })
 
 test('ideas inbox: private, book must be your own, cleared book becomes unsorted', async () => {

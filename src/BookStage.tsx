@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { db, wordCount, type BookKind, type Chapter } from './db'
 import { go } from './App'
+import { requestUnlock } from './Lock'
 import { fmtDate } from './BookPage'
 
 export type StageBook = {
@@ -14,6 +15,8 @@ export type StageBook = {
   likes?: number
   coverAssetId?: string | null
   tags?: string[]
+  locked?: boolean
+  unlocked?: boolean
 }
 
 // start: masih di rak (punggung menghadap kita) · cover: ditarik keluar, cover terlihat
@@ -59,6 +62,8 @@ export default function BookStage({
   const timers = useRef<number[]>([])
   const later = (ms: number, f: () => void) => timers.current.push(window.setTimeout(f, ms))
   const journal = book.kind === 'journal'
+  // buku terkunci (milik sendiri): isi baru dimuat setelah PIN benar
+  const [closedBook, setClosedBook] = useState(mine && !!book.locked && !book.unlocked)
 
   useEffect(() => {
     requestAnimationFrame(() => requestAnimationFrame(() => setPhase('cover')))
@@ -66,12 +71,16 @@ export default function BookStage({
   }, [])
 
   useEffect(() => {
+    if (closedBook) return
     const load = mine ? db.chapters(book.id) : db.read(book.id).then((r) => r?.chapters ?? [])
     load.then(
       (cs) => setChapters(journal ? [...cs].sort((a, b) => b.date - a.date) : [...cs].sort((a, b) => a.order - b.order)),
       () => setChapters([]),
     )
-  }, [book.id])
+  }, [book.id, closedBook])
+  async function unlock() {
+    if (await requestUnlock(book.id)) setClosedBook(false)
+  }
 
   function close() {
     if (closing || phase === 'leave') return
@@ -144,7 +153,15 @@ export default function BookStage({
         {/* halaman kanan: daftar isi */}
         <div className="b-page right">
           <p className="pg-eyebrow">Contents</p>
-          {chapters === null ? null : chapters.length === 0 ? (
+          {closedBook ? (
+            <div className="pg-locked">
+              <span>🔒</span>
+              <p>This book is locked.</p>
+              <button onClick={unlock} tabIndex={isOpen ? 0 : -1}>
+                Enter PIN
+              </button>
+            </div>
+          ) : chapters === null ? null : chapters.length === 0 ? (
             <p className="pg-empty">{mine ? 'Nothing written yet.' : 'No published chapters yet.'}</p>
           ) : (
             <ol className="pg-list">
@@ -183,7 +200,7 @@ export default function BookStage({
             </div>
             <h2 className="pg-title">{book.title || 'Untitled'}</h2>
             <p className="pg-meta">
-              {chapters ? `${count} ${unit}` : '…'}
+              {closedBook ? '🔒 Locked' : chapters ? `${count} ${unit}` : '…'}
               {mine && chapters ? ` · ${words.toLocaleString()} words` : ''}
             </p>
             <p className="pg-meta">
@@ -192,10 +209,10 @@ export default function BookStage({
             </p>
             {mine && book.tags && book.tags.length > 0 && <p className="pg-tags">{book.tags.map((t) => `#${t}`).join('  ')}</p>}
             <div className="pg-actions">
-              <button className="pg-primary" onClick={() => leave(openPath)} tabIndex={isOpen ? 0 : -1}>
-                {mine ? 'Open book' : 'Read'}
+              <button className="pg-primary" onClick={() => (closedBook ? unlock() : leave(openPath))} tabIndex={isOpen ? 0 : -1}>
+                {closedBook ? 'Unlock' : mine ? 'Open book' : 'Read'}
               </button>
-              {mine && (
+              {mine && !closedBook && (
                 <>
                   <button onClick={onEdit} tabIndex={isOpen ? 0 : -1}>
                     Edit

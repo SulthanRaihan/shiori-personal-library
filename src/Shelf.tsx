@@ -134,6 +134,7 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
                   <span className="num">{String(i + 1).padStart(2, '0')}</span>
                   <span className="rule" />
                   <span className="title">{b.title || 'Untitled'}</span>
+                  {'locked' in b && b.locked && <span className="spine-lock" aria-label="Locked">🔒</span>}
                   <span className="kind">{mine ? (isPublic ? '◉ Public' : b.kind === 'journal' ? 'Journal' : 'Novel') : `@${b.author}`}</span>
                 </button>
               )

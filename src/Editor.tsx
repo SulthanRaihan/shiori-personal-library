@@ -8,6 +8,9 @@ import { repeatedWords } from './repeated'
 
 type TextType = 'text' | 'heading' | 'quote'
 
+// simpanan terakhir yang masih berjalan; editor berikutnya menunggu ini dulu sebelum memuat bab
+let pendingSave: Promise<unknown> = Promise.resolve()
+
 export default function Editor({ chapterId }: { chapterId: string }) {
   const [ch, setCh] = useState<Chapter | null>(null)
   const [saved, setSaved] = useState(true)
@@ -32,7 +35,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   }
 
   useEffect(() => {
-    db.chapter(chapterId).then((c) => {
+    pendingSave.then(() => db.chapter(chapterId)).then((c) => {
       if (!c) return go('/')
       setCh(c)
       if (c.resumeNote?.trim()) setNote(c.resumeNote)
@@ -42,7 +45,10 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   // Autosave: simpan ~0.8 detik setelah berhenti mengetik, dan saat keluar halaman
   const flush = async () => {
     clearTimeout(timer.current)
-    if (latest.current) await db.putChapter(latest.current).then(() => setSaved(true))
+    if (!latest.current) return
+    const p = db.putChapter(latest.current).then(() => setSaved(true))
+    pendingSave = p.catch(() => {})
+    await p
   }
   useEffect(() => {
     addEventListener('beforeunload', flush)

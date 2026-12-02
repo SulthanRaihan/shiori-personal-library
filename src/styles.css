@@ -643,3 +643,22 @@ a.link { text-decoration: none; }
 .cast-others .cast-search { width: 130px; }
 .cast-all { margin-top: 14px; }
 @media (max-width: 600px) { .cast-bar .idea-chips { flex-basis: 100%; } .cast-bar .cast-search { width: 100%; } }
+
+/* ───────────── KUNCI BUKU ───────────── */
+.lock-dialog { width: min(360px, 90vw); text-align: center; }
+.lock-dialog .hint { text-align: center; line-height: 1.5; }
+.lock-dialog .error { text-align: center; }
+.lock-dialog .dialog-actions { align-items: center; }
+.lock-icon { font-size: 34px; line-height: 1; }
+.lock-icon[data-shake="true"] { animation: shake .4s; }
+@keyframes shake { 20%, 60% { transform: translateX(-8px) } 40%, 80% { transform: translateX(8px) } }
+.pin-input { text-align: center; font-size: 20px !important; letter-spacing: .3em; }
+.lock-forgot { margin-right: auto; font-size: 13px; }
+.lock-now { border: 0; background: none; color: var(--muted); font-size: 13px; padding: 4px; }
+.lock-now:hover { color: var(--ink); }
+.lock-scrim { z-index: 45; }
+.spine-lock { margin-top: 8px; font-size: 11px; opacity: .8; }
+.pg-locked { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 70%; text-align: center; color: #8a7d72; }
+.pg-locked span { font-size: 32px; }
+.pg-locked p { margin: 0; font-size: .95em; }
+.pg-locked button { margin-top: 6px; border: 1px solid #d8ccb8; background: #fff; border-radius: 99px; padding: 6px 16px; font-size: .9em; color: #2b2420; }

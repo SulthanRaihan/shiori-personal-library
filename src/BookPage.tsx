@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { db, uid, wordCount, assetUrl, type Book, type Chapter, type ChapterStatus } from './db'
 import { go } from './App'
+import { LockDialog } from './Lock'
 import { printKey, type PrintSize } from './Print'
 
 const STATUSES: ChapterStatus[] = ['idea', 'draft', 'revising', 'done']
@@ -18,6 +19,7 @@ export default function BookPage({ bookId }: { bookId: string }) {
   const [shareOpen, setShareOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [ideaCount, setIdeaCount] = useState(0)
+  const [lockOpen, setLockOpen] = useState(false)
 
   const load = () => db.chapters(bookId).then(setChapters)
   useEffect(() => {
@@ -113,13 +115,29 @@ export default function BookPage({ bookId }: { bookId: string }) {
               Export
             </button>
           )}
-          <button className="link" onClick={() => setShareOpen(!shareOpen)}>
-            {book.shareToken ? 'Shared ●' : 'Share'}
+          <button className="link" onClick={() => setLockOpen(true)}>
+            {book.locked ? '🔒 Locked' : 'Lock'}
           </button>
+          {!book.locked && (
+            <button className="link" onClick={() => setShareOpen(!shareOpen)}>
+              {book.shareToken ? 'Shared ●' : 'Share'}
+            </button>
+          )}
         </span>
       </nav>
       {exporting && <ExportDialog book={book} chapters={list} onClose={() => setExporting(false)} />}
-      {shareOpen && <SharePanel book={book} onChange={setBook} />}
+      {lockOpen && (
+        <LockDialog
+          book={book}
+          onClose={() => setLockOpen(false)}
+          onChanged={() => {
+            setLockOpen(false)
+            setShareOpen(false)
+            db.book(bookId).then((b) => b && setBook(b))
+          }}
+        />
+      )}
+      {shareOpen && !book.locked && <SharePanel book={book} onChange={setBook} />}
 
       <header className="book-head">
         <div className="mini-cover" style={{ '--c': book.color } as React.CSSProperties}>
@@ -131,6 +149,11 @@ export default function BookPage({ bookId }: { bookId: string }) {
           <p className="muted">
             {chapters.length} {journal ? (chapters.length === 1 ? 'entry' : 'entries') : chapters.length === 1 ? 'chapter' : 'chapters'} · {words.toLocaleString()} words
           </p>
+          {book.locked ? (
+            <div className="visibility">
+              <span className="muted small">🔒 Locked with a PIN · private. It locks again after 30 minutes away.</span>
+            </div>
+          ) : (
           <div className="visibility">
             <div className="seg small-seg">
               {(['private', 'public'] as const).map((v) => (
@@ -145,6 +168,7 @@ export default function BookPage({ bookId }: { bookId: string }) {
                 : 'Only you can see this book.'}
             </span>
           </div>
+          )}
         </div>
       </header>
 
