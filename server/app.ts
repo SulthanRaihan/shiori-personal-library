@@ -60,6 +60,9 @@ export function openDb(dataDir: string) {
     CREATE TABLE IF NOT EXISTS cards (
       id TEXT PRIMARY KEY, book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE, data TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS cards_book ON cards(book_id);
+    CREATE TABLE IF NOT EXISTS templates (
+      id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS templates_user ON templates(user_id);
     CREATE TABLE IF NOT EXISTS book_locks (
       book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE, hash TEXT NOT NULL, created_at INTEGER NOT NULL);
   `)
@@ -774,6 +777,37 @@ export function createApp(opts: Options) {
     if (!row) return c.json({ error: 'Not found' }, 404)
     db.prepare('DELETE FROM cards WHERE id = ?').run(row.id)
     await removeUnused(assetIdsIn(row.data), me(c).id)
+    return c.json({ ok: true })
+  })
+
+  // ── template entri/bab milik akun (hanya teks: judul, paragraf, kutipan, pemisah) ──
+  const MAX_TEMPLATES = 50
+  api.get('/templates', (c) =>
+    c.json(
+      (db.prepare('SELECT id, data, created_at FROM templates WHERE user_id = ? ORDER BY created_at').all(me(c).id) as { id: string; data: string; created_at: number }[]).map(
+        (x) => ({ ...JSON.parse(x.data), id: x.id, createdAt: x.created_at }),
+      ),
+    ),
+  )
+  api.post('/templates', async (c) => {
+    const u = me(c)
+    const body = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>)
+    const name = str(body.name, 60)
+    if (!name) return c.json({ error: 'Give the template a name' }, 400)
+    const blocks = (Array.isArray(body.blocks) ? body.blocks : [])
+      .slice(0, 60)
+      .filter((b: { type?: unknown }) => ['text', 'heading', 'quote', 'divider'].includes(String(b?.type)))
+      .map((b: { type: string; text?: unknown }) => (b.type === 'divider' ? { id: randomUUID(), type: 'divider' } : { id: randomUUID(), type: b.type, text: str(b.text, 5000) }))
+    if (!blocks.length) return c.json({ error: 'The template is empty' }, 400)
+    if ((db.prepare('SELECT COUNT(*) n FROM templates WHERE user_id = ?').get(u.id) as { n: number }).n >= MAX_TEMPLATES)
+      return c.json({ error: 'You have too many templates — delete one first' }, 400)
+    const id = randomUUID()
+    const data = { name, kind: body.kind === 'novel' ? 'novel' : 'journal', title: str(body.title, 120), blocks }
+    db.prepare('INSERT INTO templates (id, user_id, data, created_at) VALUES (?, ?, ?, ?)').run(id, u.id, JSON.stringify(data), Date.now())
+    return c.json({ id })
+  })
+  api.delete('/templates/:id', (c) => {
+    db.prepare('DELETE FROM templates WHERE id = ? AND user_id = ?').run(c.req.param('id'), me(c).id)
     return c.json({ ok: true })
   })
 

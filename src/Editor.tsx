@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { db, uid, wordCount, IMAGE_TYPES, type Block, type Chapter } from './db'
+import { db, uid, wordCount, IMAGE_TYPES, type Block, type BookKind, type Chapter } from './db'
 import { go } from './App'
 import { AssetImage } from './AssetImage'
 import History from './History'
 import { CastDrawer } from './Cast'
+import { SaveTemplate } from './Templates'
 import { repeatedWords } from './repeated'
 
 type TextType = 'text' | 'heading' | 'quote'
@@ -22,6 +23,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   const insertAt = useRef(0)
   const [history, setHistory] = useState(false)
   const [cast, setCast] = useState(false)
+  const [savingTpl, setSavingTpl] = useState<BookKind | null>(null)
   const [note, setNote] = useState<string | null>(null) // banner "lanjut dari sini"
   const [leaving, setLeaving] = useState<string | null>(null) // tujuan saat menanyakan catatan
   const edited = useRef(false)
@@ -199,6 +201,9 @@ export default function Editor({ chapterId }: { chapterId: string }) {
           <button className="link" onClick={() => setHistory(true)}>
             History
           </button>
+          <button className="link" onClick={() => db.book(ch.bookId).then((b) => b && setSavingTpl(b.kind))} title="Save as template">
+            Template
+          </button>
           <button className="link" onClick={() => leave(`/read/${ch.id}`)}>
             Read
           </button>
@@ -290,6 +295,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
         ))}
       </article>
 
+      {savingTpl && <SaveTemplate chapter={ch} kind={savingTpl} onClose={() => setSavingTpl(null)} say={say} />}
       {cast && <CastDrawer chapter={ch} onClose={() => setCast(false)} />}
       {history && (
         <History

@@ -429,6 +429,29 @@ test('book lock: content stays closed until the PIN is entered', async () => {
   await alice('DELETE', `books/${b.id}`)
 })
 
+test('templates: own only, text blocks only', async () => {
+  assert.equal((await alice('POST', 'templates', { name: ' ', blocks: [{ type: 'text', text: 'x' }] })).status, 400)
+  assert.equal((await alice('POST', 'templates', { name: 'Empty', blocks: [{ type: 'image', assetId: randomUUID() }] })).status, 400)
+  const { id } = (
+    await alice('POST', 'templates', {
+      name: '  Evening  ',
+      kind: 'weird',
+      title: '{date} — evening',
+      blocks: [{ id: 'a', type: 'heading', text: 'What happened?' }, { type: 'image', assetId: 'x' }, { type: 'divider' }, { type: 'text', text: '' }],
+    })
+  ).json
+  const list = (await alice('GET', 'templates')).json
+  assert.equal(list.length, 1)
+  assert.equal(list[0].name, 'Evening')
+  assert.equal(list[0].kind, 'journal')
+  assert.deepEqual(list[0].blocks.map((b: { type: string }) => b.type), ['heading', 'divider', 'text'])
+  assert.equal((await bob('GET', 'templates')).json.length, 0)
+  await bob('DELETE', `templates/${id}`)
+  assert.equal((await alice('GET', 'templates')).json.length, 1)
+  await alice('DELETE', `templates/${id}`)
+  assert.equal((await alice('GET', 'templates')).json.length, 0)
+})
+
 test('ideas inbox: private, book must be your own, cleared book becomes unsorted', async () => {
   const b = book('Idea target')
   await alice('PUT', `books/${b.id}`, b)

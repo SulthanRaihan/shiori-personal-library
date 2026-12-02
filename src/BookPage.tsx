@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { db, uid, wordCount, assetUrl, type Book, type Chapter, type ChapterStatus } from './db'
+import { db, uid, wordCount, assetUrl, type Book, type Chapter, type ChapterStatus, type Template } from './db'
 import { go } from './App'
 import { LockDialog } from './Lock'
+import { TemplatePicker, allTemplates, fillTemplate } from './Templates'
 import { printKey, type PrintSize } from './Print'
 
 const STATUSES: ChapterStatus[] = ['idea', 'draft', 'revising', 'done']
@@ -19,6 +20,8 @@ export default function BookPage({ bookId }: { bookId: string }) {
   const [shareOpen, setShareOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [ideaCount, setIdeaCount] = useState(0)
+  const [templates, setTemplates] = useState<Template[]>([])
+  const [picking, setPicking] = useState(false)
   const [lockOpen, setLockOpen] = useState(false)
 
   const load = () => db.chapters(bookId).then(setChapters)
@@ -26,6 +29,7 @@ export default function BookPage({ bookId }: { bookId: string }) {
     db.book(bookId).then((b) => (b ? setBook(b) : go('/')))
     load()
     db.ideas().then((xs) => setIdeaCount(xs.filter((i) => i.bookId === bookId).length), () => {})
+    db.templates().then(setTemplates, () => {})
   }, [bookId])
 
   if (!book) return null
@@ -35,16 +39,20 @@ export default function BookPage({ bookId }: { bookId: string }) {
   const words = chapters.reduce((n, c) => n + wordCount(c.blocks), 0)
   const published = chapters.filter((c) => c.published).length
 
-  async function add() {
+  // template bawaan buku ini (atau halaman kosong)
+  const choices = allTemplates(templates, book.kind)
+  const defTemplate = choices.find((t) => t.id === book.templateId) ?? choices[0]
+  async function add(t = defTemplate) {
     const now = Date.now()
+    const { title, blocks } = fillTemplate(t, now)
     const c: Chapter = {
       id: uid(),
       bookId,
-      title: journal ? fmtDate(now) : '',
+      title: title || (journal ? fmtDate(now) : ''),
       date: now,
       order: chapters.length,
       status: 'draft',
-      blocks: [{ id: uid(), type: 'text', text: '' }],
+      blocks,
       updatedAt: now,
     }
     await db.putChapter(c)
@@ -172,9 +180,27 @@ export default function BookPage({ bookId }: { bookId: string }) {
         </div>
       </header>
 
-      <button className="add-row" onClick={add}>
-        + {journal ? "Today's entry" : 'New chapter'}
-      </button>
+      <div className="add-wrap">
+        <button className="add-row" onClick={() => add()}>
+          + {journal ? "Today's entry" : 'New chapter'}
+          {!defTemplate.id.startsWith('blank') && <span className="add-tpl"> · {defTemplate.name}</span>}
+        </button>
+        <button className="add-pick" onClick={() => setPicking(true)} title="Choose a template">
+          Templates ▾
+        </button>
+      </div>
+      {picking && (
+        <TemplatePicker
+          book={book}
+          templates={templates}
+          onClose={() => setPicking(false)}
+          onPick={(t) => (setPicking(false), add(t))}
+          onChanged={() => {
+            db.templates().then(setTemplates)
+            db.book(bookId).then((b) => b && setBook(b))
+          }}
+        />
+      )}
 
       <ol className="chapters">
         {list.map((c, i) => (

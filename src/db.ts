@@ -16,12 +16,16 @@ export type Book = {
   shareToken?: string | null
   coverAssetId?: string | null
   tags?: string[]
+  templateId?: string | null // template bawaan untuk entri/bab baru
   locked?: boolean // dikunci dengan PIN
   unlocked?: boolean // sudah dibuka di browser ini
 }
 
 export type Snapshot = { id: string; createdAt: number; name: string; reason: 'manual' | 'beforeRestore' | 'beforeRevise'; title: string; blocks: Block[] }
 export type Scrap = { id: string; createdAt: number; blocks: Block[]; source: string }
+
+export type TextBlock = Extract<Block, { type: 'text' | 'heading' | 'quote' }> | Extract<Block, { type: 'divider' }>
+export type Template = { id: string; name: string; kind: BookKind; title: string; blocks: TextBlock[]; builtIn?: boolean; hint?: string }
 
 export type CardType = 'character' | 'place' | 'thing'
 export type Card = { id: string; bookId: string; type: CardType; name: string; aliases: string[]; summary: string; notes: string; assetId: string | null; createdAt?: number }
@@ -81,9 +85,13 @@ const send = (method: string, body: unknown) => ({
   body: JSON.stringify(body),
 })
 
+const OFFLINE = 'Could not reach Shiori. Check your connection and try again.'
+const offline = (): never => {
+  throw new Error(OFFLINE)
+}
 async function post(path: string, method: string, body: unknown) {
   const res = await fetch(`api/${path}`, send(method, body)).catch(() => null)
-  if (!res) return 'Could not reach Shiori. Check your connection and try again.'
+  if (!res) return OFFLINE
   return res.ok ? null : ((await res.json().catch(() => ({}))).error ?? 'Something went wrong') as string
 }
 
@@ -144,7 +152,7 @@ export const db = {
   deleteScrap: (id: string) => call(`scraps/${id}`, { method: 'DELETE' }),
   cards: (bookId: string) => call<Card[]>(`books/${bookId}/cards`),
   putCard: async (c: Card) => {
-    const res = await fetch(`api/cards/${c.id}`, send('PUT', c))
+    const res = await fetch(`api/cards/${c.id}`, send('PUT', c)).catch(offline)
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not save')
   },
   deleteCard: (id: string) => call(`cards/${id}`, { method: 'DELETE' }),
@@ -153,9 +161,15 @@ export const db = {
   unlock: (id: string, pin: string) => post(`books/${id}/unlock`, 'POST', { pin }),
   relock: (id: string) => post(`books/${id}/relock`, 'POST', {}),
   removeLock: (id: string, password?: string) => post(`books/${id}/lock`, 'DELETE', { password }),
+  templates: () => call<Template[]>('templates'),
+  saveTemplate: async (t: Omit<Template, 'id'>) => {
+    const res = await fetch('api/templates', send('POST', t)).catch(offline)
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not save')
+  },
+  deleteTemplate: (id: string) => call(`templates/${id}`, { method: 'DELETE' }),
   ideas: () => call<Idea[]>('ideas'),
   addIdea: async (text: string, bookId: string | null) => {
-    const res = await fetch('api/ideas', send('POST', { text, bookId }))
+    const res = await fetch('api/ideas', send('POST', { text, bookId })).catch(offline)
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not save')
     return (await res.json()) as { id: string }
   },
