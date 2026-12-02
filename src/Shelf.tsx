@@ -19,7 +19,7 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
   const mine = mode.kind === 'mine'
   const [books, setBooks] = useState<AnyBook[] | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
-  const [stage, setStage] = useState<{ id: string; from: DOMRect; num: number } | null>(null)
+  const [stage, setStage] = useState<{ id: string; from: DOMRect; num: number; landed?: boolean } | null>(null)
   const [dialog, setDialog] = useState<null | { book?: Book }>(null)
   const [missing, setMissing] = useState(false)
 
@@ -92,7 +92,7 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
               return (
                 <button
                   key={b.id}
-                  className={`spine ${stage?.id === b.id ? 'lifted' : ''} ${b.finished ? 'finished' : ''}`}
+                  className={`spine ${stage?.id === b.id && !stage.landed ? 'lifted' : ''} ${b.finished ? 'finished' : ''}`}
                   style={{ '--c': b.color, height: h, width: w } as React.CSSProperties}
                   onClick={(e) => setStage({ id: b.id, from: e.currentTarget.getBoundingClientRect(), num: i + 1 })}
                   title={b.title}
@@ -148,6 +148,7 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
           num={stage.num}
           mine={mine}
           onClose={() => setStage(null)}
+          onLanding={() => setStage((s) => s && { ...s, landed: true })}
           onEdit={() => setDialog({ book: staged as Book })}
           onDelete={() => remove(staged)}
         />

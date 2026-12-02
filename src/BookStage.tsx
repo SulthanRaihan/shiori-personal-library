@@ -34,6 +34,7 @@ export default function BookStage({
   num,
   mine,
   onClose,
+  onLanding,
   onEdit,
   onDelete,
 }: {
@@ -42,11 +43,13 @@ export default function BookStage({
   num: number
   mine: boolean
   onClose: () => void
+  onLanding: () => void
   onEdit: () => void
   onDelete: () => void
 }) {
   const [phase, setPhase] = useState<Phase>('start')
   const [closing, setClosing] = useState(false)
+  const [landing, setLanding] = useState(false)
   const [chapters, setChapters] = useState<Chapter[] | null>(null)
   const [vw, vh] = useViewport()
   const timers = useRef<number[]>([])
@@ -69,14 +72,19 @@ export default function BookStage({
   function close() {
     if (closing || phase === 'leave') return
     setClosing(true)
+    // Terbang balik ke rak; di akhir, buku 3D memudar sementara punggung asli di rak muncul (crossfade)
+    const fly = () => {
+      setPhase('start')
+      later(780, () => {
+        setLanding(true)
+        onLanding()
+        later(220, onClose)
+      })
+    }
     if (phase === 'open') {
       setPhase('cover')
-      later(650, () => setPhase('start'))
-      later(1400, onClose)
-    } else {
-      setPhase('start')
-      later(750, onClose)
-    }
+      later(480, fly) // mulai terbang sebelum cover benar-benar diam, supaya gerakannya menyambung
+    } else fly()
   }
   useEffect(() => {
     const on = (e: KeyboardEvent) => e.key === 'Escape' && close()
@@ -113,7 +121,7 @@ export default function BookStage({
   const chapterPath = (c: Chapter) => (mine ? `/write/${c.id}` : `/r/${book.id}/${c.id}`)
 
   return (
-    <div className={`stage ${phase} ${closing ? 'closing' : ''}`}>
+    <div className={`stage ${phase} ${closing ? 'closing' : ''} ${landing ? 'landing' : ''}`}>
       <div className="stage-scrim" onClick={close} />
       <button className="stage-back" onClick={close}>
         Back

@@ -319,7 +319,8 @@ a.link { text-decoration: none; }
 .small-seg button { white-space: nowrap; }
 
 /* ───────────── BOOK STAGE (buku ditarik dari rak, cover, lalu terbuka) ───────────── */
-.spine.lifted { opacity: 0; transition: opacity .15s; }
+.spine { transition: transform .45s cubic-bezier(.2,.8,.2,1), filter .35s, box-shadow .45s, opacity .2s ease; }
+.spine.lifted { opacity: 0; transition-duration: .45s, .35s, .45s, .12s; }
 .stage { position: fixed; inset: 0; z-index: 25; perspective: 2000px; perspective-origin: 50% 40%; }
 .stage-scrim { position: absolute; inset: 0; background: rgba(12,7,4,.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   opacity: 0; transition: opacity .5s ease; }
@@ -368,7 +369,10 @@ a.link { text-decoration: none; }
 
 /* sampul: depan & belakang (halaman kiri) */
 .b-cover { inset: 0; transform-style: preserve-3d; transform-origin: left center; transition: transform 1s cubic-bezier(.55,.05,.2,1); }
-.stage.closing .b-cover { transition-duration: .65s; transition-timing-function: cubic-bezier(.4,0,.2,1); }
+.stage.closing .b-cover { transition: transform .6s cubic-bezier(.45,0,.25,1); }
+.stage.closing .book3d { transition: transform .8s cubic-bezier(.45,.05,.2,1); }
+.stage.closing.cover .book3d { transition-duration: .6s; }
+.stage.landing .book3d { opacity: 0; transition: opacity .2s ease; }
 .face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .face.front { border: 0; padding: 0; border-radius: 3px 8px 8px 3px; cursor: pointer; color: #3a2c20; text-align: center; font-size: inherit;
   background:
