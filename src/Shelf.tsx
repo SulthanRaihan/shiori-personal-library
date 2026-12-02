@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { db, uid, wordCount, SPINE_COLORS, type Book, type BookKind, type PublicBook } from './db'
+import { db, uid, SPINE_COLORS, type Book, type BookKind, type PublicBook } from './db'
 import { go, useMe } from './App'
+import BookStage from './BookStage'
 
 type Filter = 'all' | BookKind
 export type ShelfMode = { kind: 'mine' } | { kind: 'library' } | { kind: 'author'; username: string }
@@ -18,10 +19,8 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
   const mine = mode.kind === 'mine'
   const [books, setBooks] = useState<AnyBook[] | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
-  const [selected, setSelected] = useState<string | null>(null)
-  const [stats, setStats] = useState<{ chapters: number; words: number } | null>(null)
+  const [stage, setStage] = useState<{ id: string; from: DOMRect; num: number } | null>(null)
   const [dialog, setDialog] = useState<null | { book?: Book }>(null)
-  const [opening, setOpening] = useState<string | null>(null)
   const [missing, setMissing] = useState(false)
 
   const load = () => {
@@ -33,24 +32,13 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
     load()
   }, [])
 
-  useEffect(() => {
-    setStats(null)
-    if (!selected || !mine) return
-    db.chapters(selected).then((cs) => setStats({ chapters: cs.length, words: cs.reduce((n, c) => n + wordCount(c.blocks), 0) }))
-  }, [selected])
-
   const shown = useMemo(() => (books ?? []).filter((b) => filter === 'all' || b.kind === filter), [books, filter])
-  const sel = books?.find((b) => b.id === selected)
-
-  function open(b: AnyBook) {
-    setOpening(b.id)
-    setTimeout(() => go(mine ? `/book/${b.id}` : `/r/${b.id}`), 520)
-  }
+  const staged = books?.find((b) => b.id === stage?.id)
 
   async function remove(b: AnyBook) {
     if (!confirm(`Delete “${b.title}” and everything inside it? This can't be undone.`)) return
     await db.deleteBook(b.id)
-    setSelected(null)
+    setStage(null)
     load()
   }
 
@@ -58,7 +46,7 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
     mode.kind === 'mine' ? ['Shiori 栞', `@${me.username}'s shelf`] : mode.kind === 'library' ? ['Shiori 栞', 'Shared Library'] : [`@${mode.username}`, 'Public books']
 
   return (
-    <div className={`room ${opening ? 'is-opening' : ''}`} onClick={() => setSelected(null)}>
+    <div className="room">
       <div className="lamp-glow" />
       <div className="window" aria-hidden>
         <div className="moon" />
@@ -66,7 +54,7 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
         <div className="hills" />
       </div>
 
-      <header className="room-nav" onClick={(e) => e.stopPropagation()}>
+      <header className="room-nav">
         <button className={mode.kind === 'mine' ? 'on' : ''} onClick={() => go('/')}>
           My shelf
         </button>
@@ -96,7 +84,7 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
         </div>
 
         <div className="shelf">
-          <div className="books" onClick={(e) => e.stopPropagation()}>
+          <div className="books">
             {shown.map((b, i) => {
               const h = seeded(b.id, 235, 290)
               const w = Math.min(64, Math.max(44, 34 + b.title.length * 1.6))
@@ -104,9 +92,9 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
               return (
                 <button
                   key={b.id}
-                  className={`spine ${selected === b.id ? 'picked' : ''} ${selected && selected !== b.id ? 'dim' : ''} ${opening === b.id ? 'flying' : ''} ${b.finished ? 'finished' : ''}`}
+                  className={`spine ${stage?.id === b.id ? 'lifted' : ''} ${b.finished ? 'finished' : ''}`}
                   style={{ '--c': b.color, height: h, width: w } as React.CSSProperties}
-                  onClick={() => (selected === b.id ? open(b) : setSelected(b.id))}
+                  onClick={(e) => setStage({ id: b.id, from: e.currentTarget.getBoundingClientRect(), num: i + 1 })}
                   title={b.title}
                 >
                   <span className="num">{String(i + 1).padStart(2, '0')}</span>
@@ -152,51 +140,26 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
         </p>
       )}
 
-      {sel && (
-        <div className="caption" onClick={(e) => e.stopPropagation()}>
-          <h2>{sel.title || 'Untitled'}</h2>
-          <p>
-            {mine ? (
-              <>
-                {sel.kind === 'journal' ? 'Journal' : 'Novel'}
-                {stats && ` · ${stats.chapters} ${sel.kind === 'journal' ? 'entries' : 'chapters'} · ${stats.words.toLocaleString()} words`}
-                {'visibility' in sel && sel.visibility === 'public' && ' · public'}
-              </>
-            ) : (
-              <>
-                by{' '}
-                <a className="author-link" href={`#/u/${sel.author}`}>
-                  @{sel.author}
-                </a>{' '}
-                · {sel.kind === 'journal' ? 'Journal' : 'Novel'} · ♥ {sel.likes ?? 0}
-              </>
-            )}
-            {sel.finished && ' · finished'}
-          </p>
-          <div className="caption-actions">
-            <button className="primary" onClick={() => open(sel)}>
-              {mine ? 'Open' : 'Read'}
-            </button>
-            {mine && (
-              <>
-                <button onClick={() => setDialog({ book: sel as Book })}>Edit</button>
-                <button className="danger" onClick={() => remove(sel)}>
-                  Delete
-                </button>
-              </>
-            )}
-          </div>
-        </div>
+      {stage && staged && (
+        <BookStage
+          key={stage.id}
+          book={staged}
+          from={stage.from}
+          num={stage.num}
+          mine={mine}
+          onClose={() => setStage(null)}
+          onEdit={() => setDialog({ book: staged as Book })}
+          onDelete={() => remove(staged)}
+        />
       )}
 
       {dialog && (
         <BookDialog
           book={dialog.book}
           onClose={() => setDialog(null)}
-          onSaved={(b) => {
+          onSaved={() => {
             setDialog(null)
             load()
-            setSelected(b.id)
           }}
         />
       )}
