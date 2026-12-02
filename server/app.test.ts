@@ -210,6 +210,22 @@ test('cover images: own images only, visible with the book, replaced covers are 
   assert.equal((await alice('GET', `assets/${next}`)).status, 404)
 })
 
+test('search finds only your own writing; tags are cleaned', async () => {
+  const b = book('Garden diary')
+  await alice('PUT', `books/${b.id}`, { ...b, tags: [' Summer ', 'summer', 'Travel', 42, ''] })
+  assert.deepEqual((await alice('GET', `books/${b.id}`)).json.tags, ['summer', 'travel'])
+  const ch = chapter(b.id, false, { title: 'Tuesday', blocks: [{ id: 'p', type: 'text', text: 'The tomatoes finally turned red after the storm.' }] })
+  await alice('PUT', `chapters/${ch.id}`, ch)
+  const hits = (await alice('GET', 'search?q=TOMATOES')).json
+  const hit = hits.find((h: any) => h.chapterId === ch.id)
+  assert.ok(hit.snippet.toLowerCase().includes('tomatoes'))
+  assert.ok((await alice('GET', 'search?q=travel')).json.some((h: any) => h.type === 'book' && h.bookId === b.id))
+  // orang lain tidak bisa mencari tulisan alice, bahkan kalau dipublish
+  assert.equal((await bob('GET', 'search?q=tomatoes')).json.length, 0)
+  assert.equal((await stranger('GET', 'search?q=tomatoes')).status, 401)
+  assert.equal((await alice('GET', 'search?q=t')).json.length, 0) // terlalu pendek
+})
+
 test('log out everywhere, password change, disabled accounts', async () => {
   const alice2 = client()
   await alice2('POST', 'login', { username: 'alice', password: 'alice-pass-1' })

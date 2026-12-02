@@ -13,6 +13,7 @@ export type StageBook = {
   author?: string
   likes?: number
   coverAssetId?: string | null
+  tags?: string[]
 }
 
 // start: masih di rak (punggung menghadap kita) · cover: ditarik keluar, cover terlihat
@@ -189,6 +190,7 @@ export default function BookStage({
               {mine ? (book.visibility === 'public' ? 'Public' : 'Private') : <>by @{book.author} · ♥ {book.likes ?? 0}</>}
               {book.finished ? ' · finished' : ''}
             </p>
+            {mine && book.tags && book.tags.length > 0 && <p className="pg-tags">{book.tags.map((t) => `#${t}`).join('  ')}</p>}
             <div className="pg-actions">
               <button className="pg-primary" onClick={() => leave(openPath)} tabIndex={isOpen ? 0 : -1}>
                 {mine ? 'Open book' : 'Read'}

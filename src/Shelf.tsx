@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { db, uid, assetUrl, IMAGE_TYPES, SPINE_COLORS, type Book, type BookKind, type PublicBook } from './db'
 import { go, useMe } from './App'
 import BookStage from './BookStage'
+import Search from './Search'
 
 type Filter = 'all' | BookKind
 export type ShelfMode = { kind: 'mine' } | { kind: 'library' } | { kind: 'author'; username: string }
@@ -21,6 +22,8 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
   const [filter, setFilter] = useState<Filter>('all')
   const [stage, setStage] = useState<{ id: string; from: DOMRect; num: number; landed?: boolean } | null>(null)
   const [dialog, setDialog] = useState<null | { book?: Book }>(null)
+  const [searching, setSearching] = useState(false)
+  const [tag, setTag] = useState<string | null>(null)
   const [missing, setMissing] = useState(false)
 
   const load = () => {
@@ -32,7 +35,24 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
     load()
   }, [])
 
-  const shown = useMemo(() => (books ?? []).filter((b) => filter === 'all' || b.kind === filter), [books, filter])
+  const shown = useMemo(
+    () => (books ?? []).filter((b) => (filter === 'all' || b.kind === filter) && (!tag || ('tags' in b && b.tags?.includes(tag)))),
+    [books, filter, tag],
+  )
+  const allTags = useMemo(() => (mine ? [...new Set((books ?? []).flatMap((b) => ('tags' in b && b.tags) || []))].sort() : []), [books])
+
+  // ⌘K / Ctrl+K atau "/" membuka pencarian
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement)?.closest?.('input, textarea, [contenteditable]')
+      if (((e.metaKey || e.ctrlKey) && e.key === 'k') || (e.key === '/' && !typing)) {
+        e.preventDefault()
+        setSearching(true)
+      }
+    }
+    addEventListener('keydown', on)
+    return () => removeEventListener('keydown', on)
+  }, [])
   const staged = books?.find((b) => b.id === stage?.id)
 
   async function remove(b: AnyBook) {
@@ -67,10 +87,23 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
             {f === 'all' ? 'All' : f === 'journal' ? 'Journals' : 'Novels'}
           </button>
         ))}
+        <button className="search-btn" onClick={() => setSearching(true)} title="Search (⌘K)">
+          ⌕ Search
+        </button>
         <button className="logout" onClick={() => go('/account')}>
           @{me.username}
         </button>
       </header>
+
+      {allTags.length > 0 && (
+        <div className="tag-row">
+          {allTags.map((t) => (
+            <button key={t} className={tag === t ? 'on' : ''} onClick={() => setTag(tag === t ? null : t)}>
+              #{t}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="bookcase">
         <div className="case-top">
@@ -155,6 +188,8 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
         />
       )}
 
+      {searching && <Search onClose={() => setSearching(false)} />}
+
       {dialog && (
         <BookDialog
           book={dialog.book}
@@ -174,6 +209,7 @@ function BookDialog({ book, onClose, onSaved }: { book?: Book; onClose: () => vo
   const [kind, setKind] = useState<BookKind>(book?.kind ?? 'journal')
   const [color, setColor] = useState(book?.color ?? SPINE_COLORS[Math.floor(Math.random() * SPINE_COLORS.length)])
   const [finished, setFinished] = useState(book?.finished ?? false)
+  const [tags, setTags] = useState((book?.tags ?? []).join(', '))
   // cover: gambar langsung diupload saat dipilih; kalau dialog dibatalkan, gambar baru itu dihapus lagi
   const [cover, setCover] = useState<string | null>(book?.coverAssetId ?? null)
   const [preview, setPreview] = useState<string | null>(book?.coverAssetId ? assetUrl(book.coverAssetId) : null)
@@ -211,9 +247,10 @@ function BookDialog({ book, onClose, onSaved }: { book?: Book; onClose: () => vo
     e.preventDefault()
     if (uploading) return
     const now = Date.now()
+    const tagList = [...new Set(tags.split(/[,#]/).map((t) => t.trim().toLowerCase().slice(0, 24)).filter(Boolean))].slice(0, 10)
     const b: Book = book
-      ? { ...book, title: title.trim(), kind, color, finished, coverAssetId: cover }
-      : { id: uid(), title: title.trim(), kind, color, finished: false, createdAt: now, updatedAt: now, visibility: 'private', coverAssetId: cover }
+      ? { ...book, title: title.trim(), kind, color, finished, coverAssetId: cover, tags: tagList }
+      : { id: uid(), title: title.trim(), kind, color, finished: false, createdAt: now, updatedAt: now, visibility: 'private', coverAssetId: cover, tags: tagList }
     await db.putBook(b)
     onSaved(b)
   }
@@ -230,6 +267,7 @@ function BookDialog({ book, onClose, onSaved }: { book?: Book; onClose: () => vo
             </button>
           ))}
         </div>
+        <input placeholder="Tags, separated by commas (optional)" value={tags} onChange={(e) => setTags(e.target.value)} />
         <div className="cover-pick">
           <div className="cover-thumb" style={{ '--c': color } as React.CSSProperties}>
             {preview ? <img src={preview} alt="" /> : <span>{title || 'Title'}</span>}

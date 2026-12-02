@@ -300,6 +300,10 @@ export function createApp(opts: Options) {
     // cover hanya boleh gambar milik sendiri; cover lama dihapus kalau diganti
     const ownsAsset = (a: unknown) => typeof a === 'string' && isId(a) && !!db.prepare('SELECT 1 FROM assets WHERE id = ? AND owner_id = ?').get(a, me(c).id)
     if (!ownsAsset(data.coverAssetId)) delete data.coverAssetId
+    // tag: huruf kecil, unik, maks 10 tag @ 24 karakter
+    data.tags = Array.isArray(data.tags)
+      ? [...new Set((data.tags as unknown[]).filter((t): t is string => typeof t === 'string').map((t) => t.trim().toLowerCase().slice(0, 24)).filter(Boolean))].slice(0, 10)
+      : []
     const oldCover = existing && coverOf(existing)
     if (oldCover && oldCover !== data.coverAssetId && ownsAsset(oldCover)) await removeAsset(oldCover)
     if (existing) db.prepare('UPDATE books SET data = ?, visibility = ? WHERE id = ?').run(JSON.stringify(data), vis, id)
@@ -343,6 +347,35 @@ export function createApp(opts: Options) {
     if (!r || r.owner_id !== me(c).id) return c.json([], 404)
     return c.json((db.prepare('SELECT data FROM chapters WHERE book_id = ?').all(r.id) as { data: string }[]).map((x) => JSON.parse(x.data)))
   })
+  // pencarian, hanya di buku sendiri: judul buku, tag, judul bab, isi teks & caption gambar
+  api.get('/search', (c) => {
+    const q = (c.req.query('q') ?? '').trim().toLowerCase()
+    if (q.length < 2 || q.length > 100) return c.json([])
+    const rows = db.prepare('SELECT id, owner_id, data, visibility, hidden, share_token FROM books WHERE owner_id = ?').all(me(c).id) as BookRow[]
+    const books: object[] = []
+    const chapters: { date: number }[] = []
+    for (const r of rows) {
+      const b = JSON.parse(r.data)
+      const tags: string[] = Array.isArray(b.tags) ? b.tags : []
+      if (String(b.title ?? '').toLowerCase().includes(q) || tags.some((t) => t.includes(q)))
+        books.push({ type: 'book', bookId: r.id, bookTitle: b.title, kind: b.kind, color: b.color, tags })
+      for (const x of db.prepare('SELECT data FROM chapters WHERE book_id = ?').all(r.id) as { data: string }[]) {
+        const ch = JSON.parse(x.data)
+        const text = ((ch.blocks ?? []) as { text?: string; caption?: string }[])
+          .map((bl) => bl.text || bl.caption || '')
+          .filter(Boolean)
+          .join(' · ')
+        const at = text.toLowerCase().indexOf(q)
+        if (at < 0 && !String(ch.title ?? '').toLowerCase().includes(q)) continue
+        const from = Math.max(0, at - 60)
+        const snippet = at < 0 ? text.slice(0, 140) : (from > 0 ? '…' : '') + text.slice(from, at + q.length + 90) + (at + q.length + 90 < text.length ? '…' : '')
+        chapters.push({ type: 'chapter', bookId: r.id, bookTitle: b.title, kind: b.kind, color: b.color, chapterId: ch.id, title: ch.title, date: ch.date ?? 0, snippet } as never)
+      }
+    }
+    chapters.sort((a, b) => b.date - a.date)
+    return c.json([...books, ...chapters].slice(0, 60))
+  })
+
   const chapterOwned = (id: string, userId: number) =>
     db.prepare('SELECT c.data, c.book_id FROM chapters c JOIN books b ON b.id = c.book_id WHERE c.id = ? AND b.owner_id = ?').get(id, userId) as
       | { data: string; book_id: string }

@@ -15,7 +15,12 @@ export type Book = {
   hidden?: boolean
   shareToken?: string | null
   coverAssetId?: string | null
+  tags?: string[]
 }
+
+export type SearchHit =
+  | { type: 'book'; bookId: string; bookTitle: string; kind: BookKind; color: string; tags: string[] }
+  | { type: 'chapter'; bookId: string; bookTitle: string; kind: BookKind; color: string; chapterId: string; title: string; date: number; snippet: string }
 
 // buku orang lain (atau milik sendiri) seperti tampil di perpustakaan bersama
 export type PublicBook = Pick<Book, 'id' | 'title' | 'kind' | 'color' | 'finished' | 'coverAssetId'> & { author: string; likes: number; liked: boolean }
@@ -104,6 +109,7 @@ export const db = {
 
   shared: (token: string) => call<{ book: PublicBook; chapters: Chapter[] } | undefined>(`share/${token}`),
 
+  search: (q: string) => call<SearchHit[]>(`search?q=${encodeURIComponent(q)}`),
   library: () => call<PublicBook[]>('library'),
   author: (username: string) => call<{ username: string; books: PublicBook[] } | undefined>(`u/${username}`),
   read: (bookId: string) => call<{ book: PublicBook; chapters: Chapter[] } | undefined>(`read/${bookId}`),
