@@ -52,6 +52,8 @@ export const uid = () => crypto.randomUUID()
 
 export const SPINE_COLORS = ['#e9b98a', '#f1d9a8', '#e8a98f', '#f3e4c2', '#c9d4b6', '#f0cf7a', '#d9dde3', '#efc9a0', '#b9c7e8', '#f2b6c6']
 
+export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif']
+
 export const assetUrl = (id: string) => `api/assets/${id}`
 
 export const db = {
@@ -61,6 +63,7 @@ export const db = {
     return res.ok
   },
   logout: () => fetch('api/logout', { method: 'POST' }),
+  logoutAll: () => fetch('api/logout-all', { method: 'POST' }),
 
   books: () => call<Book[]>('books').then((b) => b.sort((a, c) => a.createdAt - c.createdAt)),
   book: (id: string) => call<Book | undefined>(`books/${id}`),
@@ -75,6 +78,7 @@ export const db = {
   deleteChapter: (c: Chapter) => call(`chapters/${c.id}`, { method: 'DELETE' }),
 
   putAsset: async (id: string, file: Blob) => {
+    if (!IMAGE_TYPES.includes(file.type)) throw new Error('Only JPG, PNG, WebP, GIF, HEIC or AVIF images')
     const blob = await shrink(file)
     return call(`assets/${id}`, { method: 'PUT', headers: { 'Content-Type': blob.type }, body: blob })
   },

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { db, uid, wordCount, type Block, type Chapter } from './db'
+import { db, uid, wordCount, IMAGE_TYPES, type Block, type Chapter } from './db'
 import { go } from './App'
 import { AssetImage } from './AssetImage'
 
@@ -69,7 +69,8 @@ export default function Editor({ chapterId }: { chapterId: string }) {
   }
 
   async function addImages(files: FileList | File[], index: number) {
-    const imgs = [...files].filter((f) => f.type.startsWith('image/'))
+    const imgs = [...files].filter((f) => IMAGE_TYPES.includes(f.type))
+    if (imgs.length < [...files].length) alert('Some files were skipped. Use JPG, PNG, WebP, GIF, HEIC or AVIF images.')
     const made: Block[] = []
     for (const f of imgs) {
       const assetId = uid()
@@ -175,7 +176,7 @@ export default function Editor({ chapterId }: { chapterId: string }) {
       <input
         ref={fileInput}
         type="file"
-        accept="image/*"
+        accept={IMAGE_TYPES.join(',')}
         multiple
         hidden
         onChange={(e) => {

@@ -63,6 +63,14 @@ export default function Shelf() {
         <button className="logout" onClick={() => db.logout().then(() => location.reload())}>
           Log out
         </button>
+        <button
+          onClick={() =>
+            confirm('Log out on every device (Mac, iPad, iPhone…)? You will need the password again everywhere.') &&
+            db.logoutAll().then(() => location.reload())
+          }
+        >
+          Log out everywhere
+        </button>
       </header>
 
       <div className="bookcase">

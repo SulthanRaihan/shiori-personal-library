@@ -14,6 +14,7 @@ case "${1:-}" in
   update) git pull --ff-only && docker compose up -d --build ;;
   logs)   docker compose logs -f --tail=100 ;;
   stop)   docker compose stop ;;
-  status) docker compose ps; curl -fsS -o /dev/null -w "shiori lewat caddy → %{http_code}\n" http://127.0.0.1:8080/shiori/ || true ;;
+  status) docker compose ps
+          docker compose exec ts tailscale funnel status || true ;;
   *)      echo "usage: $0 up|update|logs|stop|status"; exit 1 ;;
 esac
