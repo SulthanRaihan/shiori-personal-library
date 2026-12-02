@@ -452,6 +452,33 @@ test('templates: own only, text blocks only', async () => {
   assert.equal((await alice('GET', 'templates')).json.length, 0)
 })
 
+test('progress log: words added per day and book, private, goal', async () => {
+  const b = book('Progress book')
+  await alice('PUT', `books/${b.id}`, b)
+  const before = (await alice('GET', 'progress')).json
+  const base = before.days.find((d: { day: string }) => d.day === before.today)?.words ?? 0
+  const ch = chapter(b.id, false, { blocks: [{ id: 'h', type: 'heading', text: 'What happened today?' }, { id: 'p', type: 'text', text: 'one two three' }] })
+  await alice('PUT', `chapters/${ch.id}`, ch)
+  // menambah 2 kata, lalu menghapus 4: hanya tambahan yang dihitung
+  await alice('PUT', `chapters/${ch.id}`, { ...ch, blocks: [{ id: 'p', type: 'text', text: 'one two three four five' }] })
+  await alice('PUT', `chapters/${ch.id}`, { ...ch, blocks: [{ id: 'p', type: 'text', text: 'one' }] })
+  const p = (await alice('GET', 'progress')).json
+  assert.equal(p.days.find((d: { day: string }) => d.day === p.today).words - base, 5) // 3 + 2, judul bagian tidak dihitung
+  assert.equal(p.books.find((x: { bookId: string }) => x.bookId === b.id).words, 5)
+  assert.equal((await bob('GET', 'progress')).json.books.some((x: { bookId: string }) => x.bookId === b.id), false)
+
+  // zona waktu dari header menentukan "hari ini"
+  const r = await app.request('/api/progress', { headers: { 'x-timezone': 'Pacific/Kiritimati' } })
+  assert.equal(r.status, 401) // tanpa login tetap ditolak
+
+  assert.equal((await alice('PUT', 'progress/goal', { goal: -5 })).status, 400)
+  await alice('PUT', 'progress/goal', { goal: 500 })
+  assert.equal((await alice('GET', 'progress')).json.goal, 500)
+  await alice('DELETE', `books/${b.id}`)
+  // buku dihapus: riwayatnya tetap terhitung, tanpa judul
+  assert.equal((await alice('GET', 'progress')).json.books.find((x: { title: string }) => x.title === 'Deleted book').words, 5)
+})
+
 test('ideas inbox: private, book must be your own, cleared book becomes unsorted', async () => {
   const b = book('Idea target')
   await alice('PUT', `books/${b.id}`, b)

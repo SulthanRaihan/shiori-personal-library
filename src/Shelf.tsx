@@ -82,6 +82,7 @@ export default function Shelf({ mode }: { mode: ShelfMode }) {
           Library
         </button>
         <button onClick={() => go('/inbox')}>Inbox</button>
+        <button onClick={() => go('/log')}>Log</button>
         <span className="nav-sep" />
         {(['all', 'journal', 'novel'] as Filter[]).map((f) => (
           <button key={f} className={`small-tab ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>

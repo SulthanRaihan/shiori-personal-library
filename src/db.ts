@@ -27,6 +27,14 @@ export type Scrap = { id: string; createdAt: number; blocks: Block[]; source: st
 export type TextBlock = Extract<Block, { type: 'text' | 'heading' | 'quote' }> | Extract<Block, { type: 'divider' }>
 export type Template = { id: string; name: string; kind: BookKind; title: string; blocks: TextBlock[]; builtIn?: boolean; hint?: string }
 
+export type Progress = {
+  today: string // YYYY-MM-DD lokal
+  goal: number
+  total: number
+  days: { day: string; words: number }[]
+  books: { bookId: string | null; title: string; color: string; words: number }[]
+}
+
 export type CardType = 'character' | 'place' | 'thing'
 export type Card = { id: string; bookId: string; type: CardType; name: string; aliases: string[]; summary: string; notes: string; assetId: string | null; createdAt?: number }
 
@@ -60,11 +68,14 @@ export type Chapter = {
   resumeNote?: string
 }
 
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone
+
 export class AuthError extends Error {}
 export class LockedError extends Error {}
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`api/${path}`, { credentials: 'same-origin', ...init })
+  // zona waktu browser: server memakainya untuk menentukan "hari ini" di log progres
+  const res = await fetch(`api/${path}`, { credentials: 'same-origin', ...init, headers: { ...init?.headers, 'X-Timezone': TZ } })
   if (res.status === 401) {
     dispatchEvent(new Event('shiori:logout'))
     throw new AuthError('Login required')
@@ -167,6 +178,8 @@ export const db = {
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not save')
   },
   deleteTemplate: (id: string) => call(`templates/${id}`, { method: 'DELETE' }),
+  progress: () => call<Progress>('progress'),
+  setGoal: (goal: number) => post('progress/goal', 'PUT', { goal }),
   ideas: () => call<Idea[]>('ideas'),
   addIdea: async (text: string, bookId: string | null) => {
     const res = await fetch('api/ideas', send('POST', { text, bookId })).catch(offline)

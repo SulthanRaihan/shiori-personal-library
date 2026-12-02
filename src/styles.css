@@ -681,3 +681,56 @@ a.link { text-decoration: none; }
 .tpl-default { margin-left: 8px; font-family: var(--sans); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--gold); font-weight: 600; }
 .tpl-del { flex: none; width: 32px; border: 0; background: none; color: var(--muted); font-size: 18px; border-radius: 8px; }
 .tpl-del:hover { color: #c0392b; background: #fff; }
+
+/* ───────────── LOG PROGRES ───────────── */
+.log { max-width: 900px; margin: 10px auto 0; }
+.log-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 22px 0; }
+.log-card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 2px; animation: pagein .35s; }
+.log-card strong { font-family: var(--serif); font-size: 34px; font-weight: 600; line-height: 1.1; }
+.log-card.today { background: linear-gradient(160deg, #fffaf0, #fbefd9); border-color: #ecd9b4; }
+.log-label { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.log-sub { font-size: 12px; color: var(--muted); }
+.log-sub.done-msg { color: var(--gold); font-weight: 600; }
+.log-bar { height: 6px; background: #efe4cf; border-radius: 99px; overflow: hidden; margin-top: 8px; }
+.log-bar span { display: block; height: 100%; background: var(--gold); border-radius: 99px; transition: width .6s cubic-bezier(.2,.8,.2,1); }
+.log-bar span.done { background: #7fa77a; }
+.log-section { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; margin-bottom: 14px; }
+.log-section h2 { margin: 0 0 12px; font-family: var(--serif); font-size: 18px; font-weight: 600; }
+.log-section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.log-legend { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); }
+.log-legend i { margin: 0 1px; }
+.heat-scroll { overflow-x: auto; padding-bottom: 6px; }
+.heat { display: flex; gap: 3px; width: max-content; }
+.heat { --cell: 16px; }
+.heat-days, .heat-col { display: grid; grid-template-rows: 14px repeat(7, var(--cell)); gap: 3px; }
+.heat-days span { font-size: 9px; color: var(--muted); line-height: var(--cell); padding-right: 4px; }
+.heat-month { font-size: 10px; color: var(--muted); white-space: nowrap; width: var(--cell); overflow: visible; }
+.heat i { display: block; width: var(--cell); height: var(--cell); border-radius: 4px; }
+.log-legend i { display: block; width: 12px; height: 12px; border-radius: 3px; }
+.lv0 { background: #f1eadd; }
+.lv1 { background: #ecd6a6; }
+.lv2 { background: #ddb46a; }
+.lv3 { background: #c08a3e; }
+.lv4 { background: #8a5a22; }
+.lvx { background: transparent; }
+.heat i.is-today { outline: 1.5px solid var(--ink); outline-offset: 1px; }
+.log-two { display: grid; grid-template-columns: 1.3fr 1fr; gap: 14px; }
+.log-two .log-section { margin: 0; }
+.log-books { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.log-books button { width: 100%; display: grid; grid-template-columns: minmax(80px, 150px) 1fr auto; align-items: center; gap: 10px; border: 0; background: none; padding: 5px 0; text-align: left; }
+.log-books button:disabled { cursor: default; opacity: .6; }
+.log-book-title { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-book-bar { height: 10px; background: #f4eee3; border-radius: 99px; overflow: hidden; }
+.log-book-bar span { display: block; height: 100%; border-radius: 99px; filter: saturate(1.3) brightness(.92); }
+.goal-form { display: flex; align-items: center; gap: 10px; }
+.goal-form input { width: 110px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; outline: none; background: #fff; }
+.goal-form input:focus { border-color: var(--gold); }
+.goal-form .primary-btn { margin-left: auto; }
+.goal-presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 10px; }
+.goal-presets button:not(.link) { border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: 4px 12px; font-size: 13px; }
+.goal-presets button.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+@media (max-width: 720px) {
+  .log-stats { grid-template-columns: 1fr 1fr; }
+  .log-two { grid-template-columns: 1fr; }
+  .log-card strong { font-size: 28px; }
+}

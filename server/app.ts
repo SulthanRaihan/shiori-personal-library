@@ -63,6 +63,9 @@ export function openDb(dataDir: string) {
     CREATE TABLE IF NOT EXISTS templates (
       id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS templates_user ON templates(user_id);
+    CREATE TABLE IF NOT EXISTS progress (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, book_id TEXT NOT NULL, words INTEGER NOT NULL,
+      PRIMARY KEY (user_id, day, book_id));
     CREATE TABLE IF NOT EXISTS book_locks (
       book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE, hash TEXT NOT NULL, created_at INTEGER NOT NULL);
   `)
@@ -74,6 +77,7 @@ export function openDb(dataDir: string) {
              ALTER TABLE books ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
              CREATE INDEX IF NOT EXISTS books_owner ON books(owner_id);`)
   }
+  if (!cols('users').includes('daily_goal')) db.exec(`ALTER TABLE users ADD COLUMN daily_goal INTEGER NOT NULL DEFAULT 0`)
   if (!cols('assets').includes('owner_id')) db.exec(`ALTER TABLE assets ADD COLUMN owner_id INTEGER REFERENCES users(id)`)
   return db
 }
@@ -89,6 +93,22 @@ function checkPassword(pw: string, stored: string) {
   const b = Buffer.from(hash, 'base64')
   return a.length === b.length && timingSafeEqual(a, b)
 }
+// kata "tulisan" saja (paragraf & kutipan): judul bagian dari template tidak dihitung
+function proseWords(blocks: unknown) {
+  if (!Array.isArray(blocks)) return 0
+  return blocks.reduce((n: number, b: { type?: string; text?: unknown }) =>
+    (b?.type === 'text' || b?.type === 'quote') && typeof b.text === 'string' ? n + b.text.split(/\s+/).filter(Boolean).length : n, 0)
+}
+// tanggal lokal YYYY-MM-DD menurut header X-Timezone dari browser (zona tidak dikenal → UTC)
+function localDay(c: Context, t = Date.now()) {
+  const tz = c.req.header('x-timezone') || 'UTC'
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t)
+  } catch {
+    return new Date(t).toISOString().slice(0, 10)
+  }
+}
+
 // hash palsu supaya login username yang tidak ada butuh waktu yang sama (tidak membocorkan username mana yang terdaftar)
 const DUMMY_HASH = hashPassword(randomBytes(8).toString('hex'))
 
@@ -572,6 +592,15 @@ export function createApp(opts: Options) {
     const exists = db.prepare('SELECT book_id FROM chapters WHERE id = ?').get(id) as { book_id: string } | undefined
     if (exists && bookRow(exists.book_id)?.owner_id !== u.id) return c.json({ error: 'Not found' }, 404)
     ch.published = ch.published === true
+    const before = db.prepare('SELECT data FROM chapters WHERE id = ?').get(id) as { data: string } | undefined
+    const added = proseWords(ch.blocks) - (before ? proseWords(JSON.parse(before.data).blocks) : 0)
+    if (added > 0)
+      db.prepare('INSERT INTO progress (user_id, day, book_id, words) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, day, book_id) DO UPDATE SET words = words + excluded.words').run(
+        u.id,
+        localDay(c),
+        book.id,
+        added,
+      )
     db.prepare('INSERT INTO chapters (id, book_id, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, book_id = excluded.book_id').run(
       id,
       ch.bookId,
@@ -808,6 +837,34 @@ export function createApp(opts: Options) {
   })
   api.delete('/templates/:id', (c) => {
     db.prepare('DELETE FROM templates WHERE id = ? AND user_id = ?').run(c.req.param('id'), me(c).id)
+    return c.json({ ok: true })
+  })
+
+  // ── log progres: kata yang ditulis per hari (hari menurut zona waktu browser) ──
+  api.get('/progress', (c) => {
+    const u = me(c)
+    const since = localDay(c, Date.now() - 400 * 864e5)
+    const days = db.prepare('SELECT day, SUM(words) words FROM progress WHERE user_id = ? AND day >= ? GROUP BY day ORDER BY day').all(u.id, since)
+    const from30 = localDay(c, Date.now() - 29 * 864e5)
+    const books = (
+      db.prepare('SELECT book_id, SUM(words) words FROM progress WHERE user_id = ? AND day >= ? GROUP BY book_id ORDER BY words DESC').all(u.id, from30) as {
+        book_id: string
+        words: number
+      }[]
+    ).map((x) => {
+      const r = bookRow(x.book_id)
+      const d = r && r.owner_id === u.id ? JSON.parse(r.data) : null
+      return { bookId: d ? x.book_id : null, title: d?.title ?? 'Deleted book', color: d?.color ?? '#d9cfc0', words: x.words }
+    })
+    const goal = (db.prepare('SELECT daily_goal FROM users WHERE id = ?').get(u.id) as { daily_goal: number }).daily_goal
+    const total = (db.prepare('SELECT COALESCE(SUM(words), 0) n FROM progress WHERE user_id = ?').get(u.id) as { n: number }).n
+    return c.json({ today: localDay(c), goal, total, days, books })
+  })
+  api.put('/progress/goal', async (c) => {
+    const { goal } = await c.req.json<{ goal?: unknown }>().catch(() => ({}) as { goal?: unknown })
+    const n = Math.round(Number(goal))
+    if (!Number.isFinite(n) || n < 0 || n > 20000) return c.json({ error: 'Pick a goal between 0 and 20,000 words' }, 400)
+    db.prepare('UPDATE users SET daily_goal = ? WHERE id = ?').run(n, me(c).id)
     return c.json({ ok: true })
   })
 

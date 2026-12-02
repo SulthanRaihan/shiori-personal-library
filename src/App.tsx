@@ -11,11 +11,12 @@ import PrintBook from './Print'
 import Inbox, { QuickIdea } from './Ideas'
 import CastPage from './Cast'
 import { LockLayer } from './Lock'
+import ProgressPage from './Progress'
 import { db, type Me } from './db'
 
 // Routing lewat hash:
 //   #/  #/library  #/u/:username  #/r/:bookId[/:chapterId]   (perlu login)
-//   #/book/:id  #/write/:id  #/read/:id  #/account  #/admin  #/print/:id/:a5|a4  #/inbox[/:bookId|unsorted]  #/cast/:bookId[/:cardId]   (perlu login)
+//   #/book/:id  #/write/:id  #/read/:id  #/account  #/admin  #/print/:id/:a5|a4  #/inbox[/:bookId|unsorted]  #/cast/:bookId[/:cardId]  #/log   (perlu login)
 //   #/s/:token[/:chapterId]   link berbagi (tanpa login)    #/join/:code   daftar dengan undangan
 function useRoute() {
   const [hash, setHash] = useState(location.hash)
@@ -64,6 +65,7 @@ export default function App() {
   else if (name === 'account') page = <Account onChange={refresh} />
   else if (name === 'admin' && me.isAdmin) page = <Admin />
   else if (name === 'print') page = <PrintBook key={id} bookId={id} size={sub === 'a4' ? 'a4' : 'a5'} />
+  else if (name === 'log') page = <ProgressPage />
   else if (name === 'cast') page = <CastPage key={id} bookId={id} openId={sub} />
   else if (name === 'inbox') page = <Inbox key={id} filter={id} />
   else page = <Shelf key="mine" mode={{ kind: 'mine' }} />
